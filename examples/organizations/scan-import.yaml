@@ -1,0 +1,84 @@
+# Scan Import: observe an existing AWS organization exactly as it is
+# ==================================================================
+# The shape `hops scan` writes. Everything is Observe-only, so applying it
+# reads AWS and changes nothing.
+#
+# How to read it:
+# - `externalName` is the AWS ID of the existing resource
+# - `path` segments and account `name`s are Kubernetes-safe keys. `forProvider`
+#   states what AWS holds, replacing what the package would write:
+#   `name` (the real OU or account name) and `tags` (the exact tag set, nothing
+#   merged in; {} when there are none)
+# - `organization` lists the feature set, the enabled policy types and the
+#   trusted services as they are (an empty list means none)
+apiVersion: aws.hops.ops.com.ai/v1alpha1
+kind: Organization
+metadata:
+  name: acme
+  namespace: default
+spec:
+  externalName: o-abc123def4
+  managementPolicies: ["Observe"]
+
+  providerConfigRef:
+    name: aws-management
+    kind: ProviderConfig
+
+  organization:
+    managementPolicies: ["Observe"]
+    featureSet: ALL
+    enabledPolicyTypes:
+      - SERVICE_CONTROL_POLICY
+    awsServiceAccessPrincipals:
+      - ipam.amazonaws.com
+      - sso.amazonaws.com
+
+  organizationalUnits:
+    - path: Security
+      externalName: ou-ab12-secu0001
+      forProvider:
+        tags: {}
+      accounts:
+        - name: audit
+          email: aws+audit@example.com
+          externalName: "222222222222"
+          forProvider:
+            name: Audit
+            tags: {}
+    - path: Workloads
+      externalName: ou-ab12-work0001
+      forProvider:
+        tags:
+          Owner: "Team: Payments"
+    # The OU is called "Prod EU" in AWS; a path segment cannot contain a space.
+    - path: Workloads/Prod-EU
+      externalName: ou-ab12-prod0001
+      forProvider:
+        name: Prod EU
+        tags: {}
+      accounts:
+        - name: prod
+          email: aws+prod@example.com
+          externalName: "333333333333"
+          forProvider:
+            name: Acme Prod
+            tags:
+              Environment: prod
+
+  # Directly under the organization root.
+  accounts:
+    - name: legacy
+      email: aws+legacy@example.com
+      externalName: "444444444444"
+      forProvider:
+        name: Legacy Billing (2019)
+        tags: {}
+
+  delegatedAdministrators:
+    # An account declared above: its externalName is the account ID.
+    - servicePrincipal: ipam.amazonaws.com
+      accountRef:
+        name: audit
+    # An account that is not declared here, by its ID.
+    - servicePrincipal: guardduty.amazonaws.com
+      accountId: "555555555555"

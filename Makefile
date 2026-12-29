@@ -17,6 +17,8 @@ EXAMPLES := \
     examples/organizations/import-existing.yaml:: \
     examples/organizations/import-existing.yaml::examples/test/mocks/observed-resources/import-existing/steps/1/ \
     examples/organizations/import-existing.yaml::examples/test/mocks/observed-resources/import-existing/steps/2/ \
+    examples/organizations/scan-import.yaml:: \
+    examples/organizations/scan-import.yaml::examples/test/mocks/observed-resources/scan-import/steps/1/ \
     examples/organizations/enterprise.yaml:: \
     examples/organizations/enterprise.yaml::examples/test/mocks/observed-resources/enterprise/steps/1/ \
     examples/organizations/enterprise.yaml::examples/test/mocks/observed-resources/enterprise/steps/2/ \

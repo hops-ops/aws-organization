@@ -32,6 +32,8 @@ jobs:
           { "example": "examples/organizations/import-existing.yaml" },
           { "example": "examples/organizations/import-existing.yaml", "observed_resources": "examples/test/mocks/observed-resources/import-existing/steps/1" },
           { "example": "examples/organizations/import-existing.yaml", "observed_resources": "examples/test/mocks/observed-resources/import-existing/steps/2" },
+          { "example": "examples/organizations/scan-import.yaml" },
+          { "example": "examples/organizations/scan-import.yaml", "observed_resources": "examples/test/mocks/observed-resources/scan-import/steps/1" },
           { "example": "examples/organizations/enterprise.yaml" },
           { "example": "examples/organizations/enterprise.yaml", "observed_resources": "examples/test/mocks/observed-resources/enterprise/steps/1" },
           { "example": "examples/organizations/enterprise.yaml", "observed_resources": "examples/test/mocks/observed-resources/enterprise/steps/2" },

@@ -1260,7 +1260,7 @@ _test_delegated_admin_root_account = metav1alpha1.CompositionTest {
                 spec.forProvider = {
                     servicePrincipal = "ipam.amazonaws.com"
                     accountIdSelector.matchLabels = {
-                        "crossplane.io/claim-name" = "legacy"
+                        "hops.ops.com.ai/account" = "legacy"
                     }
                 }
             }
@@ -1667,7 +1667,7 @@ _test_delegated_admin_renders = metav1alpha1.CompositionTest {
                     forProvider = {
                         servicePrincipal = "ipam.amazonaws.com"
                         accountIdSelector.matchLabels = {
-                            "crossplane.io/claim-name" = "hops-account"
+                            "hops.ops.com.ai/account" = "hops-account"
                         }
                     }
                     providerConfigRef = {
@@ -1786,6 +1786,749 @@ _test_usage_protects_account_from_delegated_admin = metav1alpha1.CompositionTest
     }
 }
 
+# =============================================================================
+# Importing an organization as it is (Observe-only, no planned change)
+# =============================================================================
+# An import states what AWS holds: the account's AWS name (not the Kubernetes-safe
+# key), exact tags ({} for none), the enabled policy types (possibly none) and the
+# delegated administrators. Keys in parentheses are JMESPath expressions; they pin
+# what assertResources (a subset match on maps) cannot: that nothing else is set.
+
+_api = "aws.hops.ops.com.ai/v1alpha1"
+_mr = "organizations.aws.m.upbound.io/v1beta1"
+
+_obs_org = {
+    apiVersion = _mr
+    kind = "Organization"
+    metadata = {
+        name = "test-org"
+        annotations = {"crossplane.io/composition-resource-name" = "organization"}
+    }
+    status = {
+        conditions = [{type = "Ready", status = "True"}]
+        atProvider = {
+            id = "o-test123"
+            masterAccountId = "111111111111"
+            roots = [{id = "r-root"}]
+        }
+    }
+}
+
+_obs_ou = lambda name: str, id: str -> any {
+    {
+        apiVersion = _mr
+        kind = "OrganizationalUnit"
+        metadata = {
+            name = name
+            annotations = {"crossplane.io/composition-resource-name" = name}
+        }
+        status = {
+            conditions = [{type = "Ready", status = "True"}]
+            atProvider.id = id
+        }
+    }
+}
+
+_obs_account = lambda name: str, id: str -> any {
+    {
+        apiVersion = _api
+        kind = "Account"
+        metadata = {
+            name = name
+            annotations = {"crossplane.io/composition-resource-name" = "account-${name}"}
+        }
+        status = {
+            conditions = [{type = "Ready", status = "True"}]
+            accountId = id
+            organizationAccountAccessRoleArn = "arn:aws:iam::${id}:role/OrganizationAccountAccessRole"
+        }
+    }
+}
+
+# Test: an account in an OU whose AWS name differs from its key
+_test_import_account_aws_name_in_ou = metav1alpha1.CompositionTest {
+    metadata.name = "import-account-aws-name-in-ou"
+    spec = {
+        compositionPath = "apis/organizations/composition.yaml"
+        xrdPath = "apis/organizations/definition.yaml"
+        timeoutSeconds = 120
+        validate = True
+        xr = {
+            apiVersion = _api
+            kind = "Organization"
+            metadata.name = "test-org"
+            spec = {
+                managementPolicies = ["Observe"]
+                organizationalUnits = [{
+                    path = "Security"
+                    externalName = "ou-ab12-security"
+                    accounts = [{
+                        name = "audit"
+                        email = "aws+audit@example.com"
+                        externalName = "222222222222"
+                        forProvider.name = "Audit: Log Archive #1"
+                    }]
+                }]
+            }
+        }
+        observedResources = [_obs_org, _obs_ou("ou-security", "ou-ab12-security")]
+        assertResources = [
+            {
+                apiVersion = _api
+                kind = "Account"
+                metadata.name = "audit"
+                spec = {
+                    email = "aws+audit@example.com"
+                    externalName = "222222222222"
+                    parentId = "ou-ab12-security"
+                    managementPolicies = ["Observe"]
+                    forProvider = {
+                        name = "Audit: Log Archive #1"
+                        "(length(keys(@)))" = 1
+                    }
+                }
+            }
+        ]
+    }
+}
+
+# Test: the same for an account directly under the organization root
+_test_import_account_aws_name_at_root = metav1alpha1.CompositionTest {
+    metadata.name = "import-account-aws-name-at-root"
+    spec = {
+        compositionPath = "apis/organizations/composition.yaml"
+        xrdPath = "apis/organizations/definition.yaml"
+        timeoutSeconds = 120
+        validate = True
+        xr = {
+            apiVersion = _api
+            kind = "Organization"
+            metadata.name = "test-org"
+            spec = {
+                managementPolicies = ["Observe"]
+                accounts = [{
+                    name = "legacy"
+                    email = "aws+legacy@example.com"
+                    externalName = "444444444444"
+                    forProvider.name = "Legacy Billing (2019)"
+                }]
+            }
+        }
+        observedResources = [_obs_org]
+        assertResources = [
+            {
+                apiVersion = _api
+                kind = "Account"
+                metadata.name = "legacy"
+                spec = {
+                    email = "aws+legacy@example.com"
+                    externalName = "444444444444"
+                    parentId = "r-root"
+                    managementPolicies = ["Observe"]
+                    forProvider = {
+                        name = "Legacy Billing (2019)"
+                        "(length(keys(@)))" = 1
+                    }
+                }
+            }
+        ]
+    }
+}
+
+# Test: without forProvider nothing is passed on (the Account composite then names
+# the account after its key and stamps its default tags, as before)
+_test_account_without_for_provider = metav1alpha1.CompositionTest {
+    metadata.name = "account-without-for-provider"
+    spec = {
+        compositionPath = "apis/organizations/composition.yaml"
+        xrdPath = "apis/organizations/definition.yaml"
+        timeoutSeconds = 120
+        validate = True
+        xr = {
+            apiVersion = _api
+            kind = "Organization"
+            metadata.name = "test-org"
+            spec = {
+                organizationalUnits = [{
+                    path = "Security"
+                    accounts = [{name = "audit", email = "audit@example.com"}]
+                }]
+                accounts = [{name = "legacy", email = "legacy@example.com"}]
+            }
+        }
+        observedResources = [_obs_org, _obs_ou("ou-security", "ou-ab12-security")]
+        assertResources = [
+            {
+                apiVersion = _api
+                kind = "Account"
+                metadata.name = "audit"
+                spec = {"(contains(keys(@), 'forProvider'))" = False}
+            }
+            {
+                apiVersion = _api
+                kind = "Account"
+                metadata.name = "legacy"
+                spec = {"(contains(keys(@), 'forProvider'))" = False}
+            }
+        ]
+    }
+}
+
+# Test: forProvider.tags states the exact tag set of an account and of an OU.
+# {} means no tags; nothing is merged in.
+_test_import_exact_tags = metav1alpha1.CompositionTest {
+    metadata.name = "import-exact-tags"
+    spec = {
+        compositionPath = "apis/organizations/composition.yaml"
+        xrdPath = "apis/organizations/definition.yaml"
+        timeoutSeconds = 120
+        validate = True
+        xr = {
+            apiVersion = _api
+            kind = "Organization"
+            metadata.name = "test-org"
+            spec = {
+                managementPolicies = ["Observe"]
+                tags = {team = "platform"}
+                organizationalUnits = [
+                    {
+                        path = "Security"
+                        externalName = "ou-ab12-security"
+                        forProvider.tags = {}
+                        accounts = [{
+                            name = "audit"
+                            email = "audit@example.com"
+                            externalName = "222222222222"
+                            forProvider.tags = {}
+                        }]
+                    }
+                    {
+                        path = "Workloads"
+                        externalName = "ou-ab12-workloads"
+                        forProvider.tags = {Owner = "Team: Payments"}
+                    }
+                ]
+                accounts = [{
+                    name = "legacy"
+                    email = "legacy@example.com"
+                    externalName = "444444444444"
+                    forProvider.tags = {CostCenter = "1234"}
+                }]
+            }
+        }
+        observedResources = [_obs_org, _obs_ou("ou-security", "ou-ab12-security"), _obs_ou("ou-workloads", "ou-ab12-workloads")]
+        assertResources = [
+            {
+                apiVersion = _mr
+                kind = "OrganizationalUnit"
+                metadata.name = "ou-security"
+                spec.forProvider = {
+                    name = "Security"
+                    parentId = "r-root"
+                    "(length(keys(tags)))" = 0
+                    "(length(keys(@)))" = 3
+                }
+            }
+            {
+                apiVersion = _mr
+                kind = "OrganizationalUnit"
+                metadata.name = "ou-workloads"
+                spec.forProvider = {
+                    name = "Workloads"
+                    parentId = "r-root"
+                    tags = {Owner = "Team: Payments"}
+                    "(length(keys(tags)))" = 1
+                    "(length(keys(@)))" = 3
+                }
+            }
+            {
+                apiVersion = _api
+                kind = "Account"
+                metadata.name = "audit"
+                spec.forProvider = {
+                    "(length(keys(tags)))" = 0
+                    "(length(keys(@)))" = 1
+                }
+            }
+            {
+                apiVersion = _api
+                kind = "Account"
+                metadata.name = "legacy"
+                spec.forProvider = {
+                    tags = {CostCenter = "1234"}
+                    "(length(keys(tags)))" = 1
+                    "(length(keys(@)))" = 1
+                }
+            }
+        ]
+    }
+}
+
+# Test: an OU whose AWS name is not a valid path segment
+_test_import_ou_aws_name = metav1alpha1.CompositionTest {
+    metadata.name = "import-ou-aws-name"
+    spec = {
+        compositionPath = "apis/organizations/composition.yaml"
+        xrdPath = "apis/organizations/definition.yaml"
+        timeoutSeconds = 120
+        validate = True
+        xr = {
+            apiVersion = _api
+            kind = "Organization"
+            metadata.name = "test-org"
+            spec = {
+                managementPolicies = ["Observe"]
+                organizationalUnits = [{
+                    path = "Policy-Staging"
+                    externalName = "ou-ab12-staging"
+                    forProvider.name = "Policy Staging: 2024"
+                }]
+            }
+        }
+        observedResources = [_obs_org]
+        assertResources = [
+            {
+                apiVersion = _mr
+                kind = "OrganizationalUnit"
+                metadata = {
+                    name = "ou-policy-staging"
+                    annotations = {"crossplane.io/external-name" = "ou-ab12-staging"}
+                }
+                spec = {
+                    managementPolicies = ["Observe"]
+                    forProvider = {
+                        name = "Policy Staging: 2024"
+                        parentId = "r-root"
+                    }
+                }
+            }
+        ]
+    }
+}
+
+# Test: an explicitly empty enabledPolicyTypes means none (not the defaults)
+_test_organization_policy_types_none = metav1alpha1.CompositionTest {
+    metadata.name = "organization-policy-types-none"
+    spec = {
+        compositionPath = "apis/organizations/composition.yaml"
+        xrdPath = "apis/organizations/definition.yaml"
+        timeoutSeconds = 120
+        validate = True
+        xr = {
+            apiVersion = _api
+            kind = "Organization"
+            metadata.name = "test-org"
+            spec = {
+                organization = {
+                    featureSet = "CONSOLIDATED_BILLING"
+                    enabledPolicyTypes = []
+                    awsServiceAccessPrincipals = []
+                }
+            }
+        }
+        assertResources = [
+            {
+                apiVersion = _mr
+                kind = "Organization"
+                metadata.name = "test-org"
+                spec.forProvider = {
+                    featureSet = "CONSOLIDATED_BILLING"
+                    enabledPolicyTypes = []
+                    awsServiceAccessPrincipals = []
+                    "(length(keys(@)))" = 3
+                }
+            }
+        ]
+    }
+}
+
+# Test: a delegated administrator whose account states its ID (externalName).
+# The registration is identified by <accountId>/<servicePrincipal>: no selector.
+_test_delegated_admin_import = metav1alpha1.CompositionTest {
+    metadata.name = "delegated-admin-import"
+    spec = {
+        compositionPath = "apis/organizations/composition.yaml"
+        xrdPath = "apis/organizations/definition.yaml"
+        timeoutSeconds = 120
+        validate = True
+        xr = {
+            apiVersion = _api
+            kind = "Organization"
+            metadata.name = "test-org"
+            spec = {
+                managementPolicies = ["Observe"]
+                organizationalUnits = [{
+                    path = "Infrastructure"
+                    externalName = "ou-ab12-infra"
+                    accounts = [{name = "network", email = "network@example.com", externalName = "222222222222"}]
+                }]
+                accounts = [{name = "legacy", email = "legacy@example.com", externalName = "444444444444"}]
+                delegatedAdministrators = [
+                    {servicePrincipal = "ipam.amazonaws.com", accountRef.name = "network"}
+                    {servicePrincipal = "sso.amazonaws.com", accountRef.name = "legacy"}
+                ]
+            }
+        }
+        observedResources = [_obs_org]
+        assertResources = [
+            {
+                apiVersion = _mr
+                kind = "DelegatedAdministrator"
+                metadata = {
+                    name = "delegated-admin-0"
+                    annotations = {"crossplane.io/external-name" = "222222222222/ipam.amazonaws.com"}
+                }
+                spec = {
+                    managementPolicies = ["Observe"]
+                    forProvider = {
+                        accountId = "222222222222"
+                        servicePrincipal = "ipam.amazonaws.com"
+                        "(length(keys(@)))" = 2
+                    }
+                }
+            }
+            {
+                apiVersion = _mr
+                kind = "DelegatedAdministrator"
+                metadata = {
+                    name = "delegated-admin-1"
+                    annotations = {"crossplane.io/external-name" = "444444444444/sso.amazonaws.com"}
+                }
+                spec.forProvider = {
+                    accountId = "444444444444"
+                    servicePrincipal = "sso.amazonaws.com"
+                    "(length(keys(@)))" = 2
+                }
+            }
+        ]
+    }
+}
+
+# Test: a delegated administrator that is not one of this Organization's accounts,
+# by plain account ID. There is no Account composite to protect, so no Usage.
+_test_delegated_admin_by_account_id = metav1alpha1.CompositionTest {
+    metadata.name = "delegated-admin-by-account-id"
+    spec = {
+        compositionPath = "apis/organizations/composition.yaml"
+        xrdPath = "apis/organizations/definition.yaml"
+        timeoutSeconds = 120
+        validate = True
+        xr = {
+            apiVersion = _api
+            kind = "Organization"
+            metadata.name = "test-org"
+            spec = {
+                managementPolicies = ["Observe"]
+                delegatedAdministrators = [
+                    {servicePrincipal = "guardduty.amazonaws.com", accountId = "012345678901"}
+                ]
+            }
+        }
+        observedResources = [
+            _obs_org
+            {
+                apiVersion = _mr
+                kind = "DelegatedAdministrator"
+                metadata = {
+                    name = "delegated-admin-0"
+                    annotations = {"crossplane.io/composition-resource-name" = "delegated-admin-0"}
+                }
+                status.conditions = [{type = "Ready", status = "True"}]
+            }
+        ]
+        assertResources = [
+            {
+                apiVersion = _mr
+                kind = "DelegatedAdministrator"
+                metadata = {
+                    name = "delegated-admin-0"
+                    annotations = {"crossplane.io/external-name" = "012345678901/guardduty.amazonaws.com"}
+                }
+                spec.forProvider = {
+                    accountId = "012345678901"
+                    servicePrincipal = "guardduty.amazonaws.com"
+                    "(length(keys(@)))" = 2
+                }
+            }
+            {
+                apiVersion = _api
+                kind = "Organization"
+                metadata.name = "test-org"
+                spec.crossplane.resourceRefs = [
+                    {apiVersion = _mr, kind = "DelegatedAdministrator", name = "delegated-admin-0"}
+                    {apiVersion = _mr, kind = "Organization", name = "test-org"}
+                ]
+            }
+        ]
+    }
+}
+
+# Test: without a stated account ID the provider resolves it from the Account
+# resource, selected by the label the Account composite gives it
+_test_delegated_admin_selects_account_by_label = metav1alpha1.CompositionTest {
+    metadata.name = "delegated-admin-selects-account-by-label"
+    spec = {
+        compositionPath = "apis/organizations/composition.yaml"
+        xrdPath = "apis/organizations/definition.yaml"
+        timeoutSeconds = 120
+        validate = True
+        xr = {
+            apiVersion = _api
+            kind = "Organization"
+            metadata.name = "test-org"
+            spec = {
+                accounts = [{name = "network", email = "network@example.com"}]
+                delegatedAdministrators = [
+                    {servicePrincipal = "ipam.amazonaws.com", accountRef.name = "network"}
+                ]
+            }
+        }
+        observedResources = [_obs_org]
+        assertResources = [
+            {
+                apiVersion = _mr
+                kind = "DelegatedAdministrator"
+                metadata = {
+                    name = "delegated-admin-0"
+                    "(contains(keys(annotations), 'crossplane.io/external-name'))" = False
+                }
+                spec.forProvider = {
+                    accountIdSelector.matchLabels = {"hops.ops.com.ai/account" = "network"}
+                    servicePrincipal = "ipam.amazonaws.com"
+                    "(length(keys(@)))" = 2
+                }
+            }
+        ]
+    }
+}
+
+# Test: everything at once, Observe-only. Each managed resource carries exactly the
+# stated forProvider values, and each Account composite exactly the stated spec.
+_test_import_everything = metav1alpha1.CompositionTest {
+    metadata.name = "import-everything"
+    spec = {
+        compositionPath = "apis/organizations/composition.yaml"
+        xrdPath = "apis/organizations/definition.yaml"
+        timeoutSeconds = 120
+        validate = True
+        xr = {
+            apiVersion = _api
+            kind = "Organization"
+            metadata.name = "test-org"
+            spec = {
+                externalName = "o-test123"
+                managementPolicies = ["Observe"]
+                providerConfigRef = {name = "aws-management", kind = "ProviderConfig"}
+                tags = {team = "platform"}
+                organization = {
+                    managementPolicies = ["Observe"]
+                    featureSet = "ALL"
+                    enabledPolicyTypes = ["SERVICE_CONTROL_POLICY"]
+                    awsServiceAccessPrincipals = ["ipam.amazonaws.com", "sso.amazonaws.com"]
+                }
+                organizationalUnits = [
+                    {
+                        path = "Security"
+                        externalName = "ou-ab12-security"
+                        forProvider.tags = {}
+                        accounts = [{
+                            name = "audit"
+                            email = "aws+audit@example.com"
+                            externalName = "222222222222"
+                            forProvider = {name = "Audit", tags = {}}
+                        }]
+                    }
+                    {
+                        path = "Workloads"
+                        externalName = "ou-ab12-workloads"
+                        forProvider.tags = {Owner = "Team: Payments"}
+                    }
+                    {
+                        path = "Workloads/Prod-EU"
+                        externalName = "ou-ab12-prodeu"
+                        forProvider = {name = "Prod EU", tags = {}}
+                        accounts = [{
+                            name = "prod"
+                            email = "aws+prod@example.com"
+                            externalName = "333333333333"
+                            forProvider = {name = "Acme Prod", tags = {Environment = "prod"}}
+                        }]
+                    }
+                ]
+                accounts = [{
+                    name = "legacy"
+                    email = "aws+legacy@example.com"
+                    externalName = "444444444444"
+                    forProvider = {name = "Legacy Billing (2019)", tags = {}}
+                }]
+                delegatedAdministrators = [
+                    {servicePrincipal = "ipam.amazonaws.com", accountRef.name = "audit"}
+                    {servicePrincipal = "guardduty.amazonaws.com", accountId = "555555555555"}
+                ]
+            }
+        }
+        observedResources = [
+            _obs_org
+            _obs_ou("ou-security", "ou-ab12-security")
+            _obs_ou("ou-workloads", "ou-ab12-workloads")
+            _obs_ou("ou-workloads-prod-eu", "ou-ab12-prodeu")
+        ]
+        assertResources = [
+            {
+                apiVersion = _mr
+                kind = "Organization"
+                metadata = {
+                    name = "test-org"
+                    annotations = {"crossplane.io/external-name" = "o-test123"}
+                }
+                spec = {
+                    managementPolicies = ["Observe"]
+                    forProvider = {
+                        featureSet = "ALL"
+                        enabledPolicyTypes = ["SERVICE_CONTROL_POLICY"]
+                        awsServiceAccessPrincipals = ["ipam.amazonaws.com", "sso.amazonaws.com"]
+                        "(length(keys(@)))" = 3
+                    }
+                }
+            }
+            {
+                apiVersion = _mr
+                kind = "OrganizationalUnit"
+                metadata = {
+                    name = "ou-security"
+                    annotations = {"crossplane.io/external-name" = "ou-ab12-security"}
+                }
+                spec = {
+                    managementPolicies = ["Observe"]
+                    forProvider = {
+                        name = "Security"
+                        parentId = "r-root"
+                        "(length(keys(tags)))" = 0
+                        "(length(keys(@)))" = 3
+                    }
+                }
+            }
+            {
+                apiVersion = _mr
+                kind = "OrganizationalUnit"
+                metadata = {
+                    name = "ou-workloads"
+                    annotations = {"crossplane.io/external-name" = "ou-ab12-workloads"}
+                }
+                spec = {
+                    managementPolicies = ["Observe"]
+                    forProvider = {
+                        name = "Workloads"
+                        parentId = "r-root"
+                        tags = {Owner = "Team: Payments"}
+                        "(length(keys(tags)))" = 1
+                        "(length(keys(@)))" = 3
+                    }
+                }
+            }
+            {
+                apiVersion = _mr
+                kind = "OrganizationalUnit"
+                metadata = {
+                    name = "ou-workloads-prod-eu"
+                    annotations = {"crossplane.io/external-name" = "ou-ab12-prodeu"}
+                }
+                spec = {
+                    managementPolicies = ["Observe"]
+                    forProvider = {
+                        name = "Prod EU"
+                        parentId = "ou-ab12-workloads"
+                        "(length(keys(tags)))" = 0
+                        "(length(keys(@)))" = 3
+                    }
+                }
+            }
+            {
+                apiVersion = _api
+                kind = "Account"
+                metadata.name = "audit"
+                spec = {
+                    email = "aws+audit@example.com"
+                    externalName = "222222222222"
+                    parentId = "ou-ab12-security"
+                    managementPolicies = ["Observe"]
+                    providerConfigRef = {name = "aws-management", kind = "ProviderConfig"}
+                    forProvider = {
+                        name = "Audit"
+                        "(length(keys(tags)))" = 0
+                        "(length(keys(@)))" = 2
+                    }
+                }
+            }
+            {
+                apiVersion = _api
+                kind = "Account"
+                metadata.name = "prod"
+                spec = {
+                    email = "aws+prod@example.com"
+                    externalName = "333333333333"
+                    parentId = "ou-ab12-prodeu"
+                    managementPolicies = ["Observe"]
+                    forProvider = {
+                        name = "Acme Prod"
+                        tags = {Environment = "prod"}
+                        "(length(keys(tags)))" = 1
+                        "(length(keys(@)))" = 2
+                    }
+                }
+            }
+            {
+                apiVersion = _api
+                kind = "Account"
+                metadata.name = "legacy"
+                spec = {
+                    email = "aws+legacy@example.com"
+                    externalName = "444444444444"
+                    parentId = "r-root"
+                    managementPolicies = ["Observe"]
+                    forProvider = {
+                        name = "Legacy Billing (2019)"
+                        "(length(keys(tags)))" = 0
+                        "(length(keys(@)))" = 2
+                    }
+                }
+            }
+            {
+                apiVersion = _mr
+                kind = "DelegatedAdministrator"
+                metadata = {
+                    name = "delegated-admin-0"
+                    annotations = {"crossplane.io/external-name" = "222222222222/ipam.amazonaws.com"}
+                }
+                spec = {
+                    managementPolicies = ["Observe"]
+                    forProvider = {
+                        accountId = "222222222222"
+                        servicePrincipal = "ipam.amazonaws.com"
+                        "(length(keys(@)))" = 2
+                    }
+                }
+            }
+            {
+                apiVersion = _mr
+                kind = "DelegatedAdministrator"
+                metadata = {
+                    name = "delegated-admin-1"
+                    annotations = {"crossplane.io/external-name" = "555555555555/guardduty.amazonaws.com"}
+                }
+                spec = {
+                    managementPolicies = ["Observe"]
+                    forProvider = {
+                        accountId = "555555555555"
+                        servicePrincipal = "guardduty.amazonaws.com"
+                        "(length(keys(@)))" = 2
+                    }
+                }
+            }
+        ]
+    }
+}
+
 # Combine all tests
 # Note: assertResources is not exhaustive - it only checks the resources it lists.
 # To prove a resource is NOT rendered, assert the XR's spec.crossplane.resourceRefs
@@ -1847,4 +2590,16 @@ items = [
     _test_delegated_admin_renders
     _test_delegated_admin_gates_on_org
     _test_usage_protects_account_from_delegated_admin
+
+    # Importing an organization as it is
+    _test_import_account_aws_name_in_ou
+    _test_import_account_aws_name_at_root
+    _test_account_without_for_provider
+    _test_import_exact_tags
+    _test_import_ou_aws_name
+    _test_organization_policy_types_none
+    _test_delegated_admin_import
+    _test_delegated_admin_by_account_id
+    _test_delegated_admin_selects_account_by_label
+    _test_import_everything
 ]

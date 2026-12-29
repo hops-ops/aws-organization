@@ -48,6 +48,7 @@
     "parentId" $rootId
     "managementPolicies" ($account.managementPolicies | default $eff.managementPolicies)
     "tags" (merge (dict) $eff.tags ($account.tags | default dict))
+    "forProvider" ($account.forProvider | default dict)
     "overrideSpec" ($account.overrideSpec | default dict)
     "protect" (and $obs.organization.ready $accountObs.ready)
   ) }}

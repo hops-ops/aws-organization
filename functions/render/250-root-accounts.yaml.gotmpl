@@ -37,6 +37,9 @@ spec:
     {{- range $tk, $tv := $account.tags }}
     {{ $tk }}: {{ quote $tv }}
     {{- end }}
+  {{- with $account.forProvider }}
+  forProvider: {{ toJson . }}
+  {{- end }}
   {{- end }}
 
 {{- /* Usage: Delete Account before Organization */}}

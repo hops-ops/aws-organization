@@ -74,6 +74,7 @@
     "id" $ouId
     "externalName" ($ou.externalName | default "")
     "managementPolicies" ($ou.managementPolicies | default $eff.managementPolicies)
+    "forProvider" ($ou.forProvider | default dict)
     "accounts" ($ou.accounts | default list)
   }}
 

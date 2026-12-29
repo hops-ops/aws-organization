@@ -77,6 +77,16 @@ spec:
                     type: array
                     items:
                       type: string
+                  featureSet:
+                    description: Feature set of the organization, ALL (default) or CONSOLIDATED_BILLING.
+                    type: string
+                  enabledPolicyTypes:
+                    description: |
+                      Policy types enabled in the organization root, exactly as listed.
+                      An empty list enables none. When absent, the four defaults above are enabled.
+                    type: array
+                    items:
+                      type: string
                 x-kubernetes-preserve-unknown-fields: true
               organizationalUnits:
                 type: array
@@ -112,6 +122,15 @@ spec:
                           - Update
                           - Delete
                           - LateInitialize
+                    forProvider:
+                      type: object
+                      description: |
+                        Override any forProvider field on the OrganizationalUnit resource.
+                        Keys here overwrite template defaults (tags replaces the whole tag set).
+                        Use it to import an OU as it is: `name` when the AWS name is not the
+                        last path segment (e.g. it contains spaces), `tags` for its exact tags
+                        ({} for none).
+                      x-kubernetes-preserve-unknown-fields: true
                     accounts:
                       type: array
                       description: |
@@ -150,6 +169,14 @@ spec:
                                 - Update
                                 - Delete
                                 - LateInitialize
+                          forProvider:
+                            type: object
+                            x-kubernetes-preserve-unknown-fields: true
+                            description: |
+                              Passed to the Account composite's spec.forProvider: overrides any forProvider
+                              field on the organizations Account resource (tags replaces the whole tag set).
+                              Use it to import an account as it is: `name` for its AWS account name (default:
+                              the name above), `tags` for its exact tags ({} for none). Ignored with overrideSpec.
                           overrideSpec:
                             type: object
                             x-kubernetes-preserve-unknown-fields: true
@@ -200,6 +227,14 @@ spec:
                           - Update
                           - Delete
                           - LateInitialize
+                    forProvider:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                      description: |
+                        Passed to the Account composite's spec.forProvider: overrides any forProvider
+                        field on the organizations Account resource (tags replaces the whole tag set).
+                        Use it to import an account as it is: `name` for its AWS account name (default:
+                        the name above), `tags` for its exact tags ({} for none). Ignored with overrideSpec.
                     overrideSpec:
                       type: object
                       x-kubernetes-preserve-unknown-fields: true
@@ -218,15 +253,24 @@ spec:
                       description: AWS service principal (e.g., ipam.amazonaws.com, sso.amazonaws.com).
                     accountRef:
                       type: object
-                      description: Reference to an Account declared in spec.accounts or organizationalUnits[].accounts.
+                      description: |
+                        Reference to an Account declared in spec.accounts or organizationalUnits[].accounts.
+                        When that account states its externalName (its AWS account ID), the ID is used
+                        directly; otherwise the provider resolves it from the Account resource.
                       properties:
                         name:
                           type: string
                       required:
                         - name
+                    accountId:
+                      type: string
+                      description: |
+                        AWS account ID of the delegated administrator (e.g., 123456789012). Use it for an
+                        account this Organization does not declare. Takes precedence over accountRef.
+                        One of accountRef or accountId is required (the composition fails otherwise).
+                      pattern: ^[0-9]{12}$
                   required:
                     - servicePrincipal
-                    - accountRef
               tags:
                 type: object
                 description: Custom tags applied to all AWS resources. Merged with default tags (hops.ops.com.ai/managed, hops.ops.com.ai/<kind>).

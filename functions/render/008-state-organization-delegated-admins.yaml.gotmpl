@@ -14,12 +14,34 @@
 {{- $orgReady := $obs.organization.ready }}
 {{- $render := and $orgReady (gt (len $eff.delegatedAdministrators) 0) }}
 
+# Account IDs the spec states: a declared account's externalName is its AWS account ID
+{{- $declared := $eff.accounts }}
+{{- range $ou := $eff.organizationalUnits }}
+  {{- $declared = concat $declared ($ou.accounts | default list) }}
+{{- end }}
+{{- $statedAccountIds := dict }}
+{{- range $account := $declared }}
+  {{- $statedId := $account.externalName | default (($account.overrideSpec | default dict).externalName) | default "" }}
+  {{- if $statedId }}
+    {{- $statedAccountIds = set $statedAccountIds $account.name (toString $statedId) }}
+  {{- end }}
+{{- end }}
+
 # Build delegated admin items
 {{- $items := list }}
 
 {{- range $index, $admin := $eff.delegatedAdministrators }}
   {{- $resourceName := printf "delegated-admin-%d" $index }}
-  {{- $accountName := $admin.accountRef.name }}
+  {{- $accountName := ($admin.accountRef | default dict).name | default "" }}
+
+  # The account ID, when the spec states it: on the delegated administrator itself
+  # (an account this Organization does not declare), or as the externalName of the
+  # account it refers to. Otherwise the provider resolves it from the Account
+  # resource (see 300-delegated-admins).
+  {{- $accountId := $admin.accountId | default (get $statedAccountIds $accountName) | default "" | toString }}
+  {{- if and (eq $accountName "") (eq $accountId "") }}
+    {{- fail (printf "delegatedAdministrators[%d] (%s) needs accountRef.name or accountId" $index $admin.servicePrincipal) }}
+  {{- end }}
 
   # Get observed state for this delegated admin
   {{- $adminObs := get $obs.delegatedAdmins (toString $index) }}
@@ -34,6 +56,7 @@
     "resourceName" $resourceName
     "servicePrincipal" $admin.servicePrincipal
     "accountName" $accountName
+    "accountId" $accountId
     "ready" $adminReady
   }}
 

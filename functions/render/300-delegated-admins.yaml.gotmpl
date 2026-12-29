@@ -6,6 +6,14 @@
 # ==================================
 # Renders DelegatedAdministrator resources and Usage protection.
 #
+# The provider identifies a registration by <accountId>/<servicePrincipal>, built
+# from forProvider (not from the external-name annotation), so an existing
+# registration is found as soon as forProvider.accountId is known:
+# - stated in the spec (delegatedAdministrators[].accountId, or the externalName of
+#   the account referred to): rendered as accountId, with the matching external name
+# - otherwise: selected by the label the Account composite puts on its
+#   organizations Account resource (hops.ops.com.ai/account: <account name>)
+#
 
 {{- if $state.organization.delegatedAdmins.render }}
 
@@ -18,19 +26,26 @@ metadata:
   labels: {{ $state.organization.labels | toJson }}
   annotations:
     {{ setResourceNameAnnotation $admin.resourceName }}
+    {{- if $admin.accountId }}
+    crossplane.io/external-name: {{ printf "%s/%s" $admin.accountId $admin.servicePrincipal | toJson }}
+    {{- end }}
 spec:
   managementPolicies: {{ toJson $state.organization.managementPolicies }}
   forProvider:
+    {{- if $admin.accountId }}
+    accountId: {{ $admin.accountId | toJson }}
+    {{- else }}
     accountIdSelector:
       matchLabels:
-        crossplane.io/claim-name: {{ $admin.accountName }}
+        hops.ops.com.ai/account: {{ $admin.accountName | toJson }}
+    {{- end }}
     servicePrincipal: {{ $admin.servicePrincipal }}
   providerConfigRef:
     name: {{ $state.organization.providerConfig.name }}
     kind: {{ $state.organization.providerConfig.kind }}
 
-{{- /* Usage: Delete DelegatedAdministrator before Account */}}
-{{- if $admin.ready }}
+{{- /* Usage: Delete DelegatedAdministrator before Account (an account declared here) */}}
+{{- if and $admin.ready $admin.accountName }}
 ---
 apiVersion: protection.crossplane.io/v1beta1
 kind: Usage

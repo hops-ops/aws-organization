@@ -1,0 +1,65 @@
+# Step 1: the Organization and its OUs are observed (Ready, with their IDs),
+# so the accounts in the OUs and under the root render with their parent IDs.
+---
+apiVersion: organizations.aws.m.upbound.io/v1beta1
+kind: Organization
+metadata:
+  name: acme
+  namespace: default
+  annotations:
+    gotemplating.fn.crossplane.io/composition-resource-name: "organization"
+    crossplane.io/composition-resource-name: "organization"
+status:
+  conditions:
+    - type: Ready
+      status: "True"
+  atProvider:
+    id: o-abc123def4
+    masterAccountId: "111111111111"
+    roots:
+      - id: r-ab12
+---
+apiVersion: organizations.aws.m.upbound.io/v1beta1
+kind: OrganizationalUnit
+metadata:
+  name: ou-security
+  namespace: default
+  annotations:
+    gotemplating.fn.crossplane.io/composition-resource-name: "ou-security"
+    crossplane.io/composition-resource-name: "ou-security"
+status:
+  conditions:
+    - type: Ready
+      status: "True"
+  atProvider:
+    id: ou-ab12-secu0001
+---
+apiVersion: organizations.aws.m.upbound.io/v1beta1
+kind: OrganizationalUnit
+metadata:
+  name: ou-workloads
+  namespace: default
+  annotations:
+    gotemplating.fn.crossplane.io/composition-resource-name: "ou-workloads"
+    crossplane.io/composition-resource-name: "ou-workloads"
+status:
+  conditions:
+    - type: Ready
+      status: "True"
+  atProvider:
+    id: ou-ab12-work0001
+---
+apiVersion: organizations.aws.m.upbound.io/v1beta1
+kind: OrganizationalUnit
+metadata:
+  name: ou-workloads-prod-eu
+  namespace: default
+  annotations:
+    gotemplating.fn.crossplane.io/composition-resource-name: "ou-workloads-prod-eu"
+    crossplane.io/composition-resource-name: "ou-workloads-prod-eu"
+status:
+  conditions:
+    - type: Ready
+      status: "True"
+  atProvider:
+    id: ou-ab12-prod0001
