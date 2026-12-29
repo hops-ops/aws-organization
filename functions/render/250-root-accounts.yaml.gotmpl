@@ -1,0 +1,68 @@
+# code: language=yaml
+# yaml-language-server: $schema=../../.up/json/models/index.schema.json
+
+#
+# Root-Level Accounts and Usage Resources
+# =======================================
+# Renders spec.accounts: Account composites placed directly under the organization
+# root, and Usage resources for deletion protection.
+# Accounts under OUs are rendered with their OU in 200-organizational-units.
+#
+
+{{- if $state.organization.rootAccounts.render }}
+
+{{- range $account := $state.organization.rootAccounts.items }}
+---
+apiVersion: aws.hops.ops.com.ai/v1alpha1
+kind: Account
+metadata:
+  name: {{ $account.name }}
+  labels: {{ $state.organization.labels | toJson }}
+  annotations:
+    {{ setResourceNameAnnotation $account.resourceName }}
+spec:
+  {{- if gt (len $account.overrideSpec) 0 }}
+  {{ toYaml $account.overrideSpec | nindent 2 }}
+  {{- else }}
+  email: {{ $account.email | quote }}
+  {{- if $account.externalName }}
+  externalName: {{ $account.externalName | quote }}
+  {{- end }}
+  parentId: {{ $account.parentId | quote }}
+  managementPolicies: {{ toJson $account.managementPolicies }}
+  providerConfigRef:
+    name: {{ $state.organization.providerConfig.name }}
+    kind: {{ $state.organization.providerConfig.kind }}
+  tags:
+    {{- range $tk, $tv := $account.tags }}
+    {{ $tk }}: {{ quote $tv }}
+    {{- end }}
+  {{- end }}
+
+{{- /* Usage: Delete Account before Organization */}}
+{{- if $account.protect }}
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ printf "delete-%s-before-%s" $account.resourceName $state.organization.name }}
+  labels: {{ $state.organization.labels | toJson }}
+  annotations:
+    {{ setResourceNameAnnotation (printf "delete-%s-before-org" $account.resourceName) }}
+spec:
+  replayDeletion: true
+  by:
+    apiVersion: aws.hops.ops.com.ai/v1alpha1
+    kind: Account
+    resourceRef:
+      name: {{ $account.name }}
+  of:
+    apiVersion: organizations.aws.m.upbound.io/v1beta1
+    kind: Organization
+    resourceRef:
+      name: {{ $state.organization.name }}
+{{- end }}
+
+{{- end }}{{/* range $account */}}
+
+{{- end }}{{/* if $state.organization.rootAccounts.render */}}

@@ -12,33 +12,36 @@
 {{- $eff := $state.spec.effective }}
 {{- $accounts := dict }}
 
-# Iterate over configured OUs to find accounts
+# Accounts are declared at the organization root (spec.accounts) and under OUs
+{{- $declared := $eff.accounts }}
 {{- range $ou := $eff.organizationalUnits }}
-  {{- range $account := ($ou.accounts | default list) }}
-    {{- $accountName := $account.name }}
-    {{- $resourceName := printf "account-%s" $accountName }}
+  {{- $declared = concat $declared ($ou.accounts | default list) }}
+{{- end }}
 
-    {{- $entry := get $raw $resourceName | default dict }}
-    {{- $resource := $entry.resource | default dict }}
-    {{- $status := $resource.status | default dict }}
+{{- range $account := $declared }}
+  {{- $accountName := $account.name }}
+  {{- $resourceName := printf "account-%s" $accountName }}
 
-    # Check readiness from conditions
-    {{- $ready := false }}
-    {{- range ($status.conditions | default list) }}
-      {{- if and (eq .type "Ready") (eq .status "True") }}
-        {{- $ready = true }}
-      {{- end }}
+  {{- $entry := get $raw $resourceName | default dict }}
+  {{- $resource := $entry.resource | default dict }}
+  {{- $status := $resource.status | default dict }}
+
+  # Check readiness from conditions
+  {{- $ready := false }}
+  {{- range ($status.conditions | default list) }}
+    {{- if and (eq .type "Ready") (eq .status "True") }}
+      {{- $ready = true }}
     {{- end }}
-
-    # Account XRD reports accountId and organizationAccountAccessRoleArn directly in status
-    # (not nested under atProvider like managed resources)
-    {{- $accounts = set $accounts $accountName (dict
-      "ready" $ready
-      "id" ($status.accountId | default "")
-      "adminRoleArn" ($status.organizationAccountAccessRoleArn | default "")
-      "resourceName" $resourceName
-    ) }}
   {{- end }}
+
+  # Account XRD reports accountId and organizationAccountAccessRoleArn directly in status
+  # (not nested under atProvider like managed resources)
+  {{- $accounts = set $accounts $accountName (dict
+    "ready" $ready
+    "id" ($status.accountId | default "")
+    "adminRoleArn" ($status.organizationAccountAccessRoleArn | default "")
+    "resourceName" $resourceName
+  ) }}
 {{- end }}
 
 # Set observed.accounts slice

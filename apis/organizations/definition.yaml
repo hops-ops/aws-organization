@@ -118,6 +118,7 @@ spec:
                         Accounts to create under this organizational unit. Fields are passed to Account composite spec.
                         Defaults applied: parentId (from parent OU), managementPolicies (from org), tags (merged with org).
                         Use 'overrideSpec' to skip all defaults and provide complete Account spec.
+                        For accounts that sit directly under the organization root, use spec.accounts instead.
                       items:
                         type: object
                         required:
@@ -158,6 +159,54 @@ spec:
                         x-kubernetes-preserve-unknown-fields: true
                   required:
                     - path
+              accounts:
+                type: array
+                description: |
+                  Accounts placed directly under the organization root, not in any organizational unit.
+                  Same fields as organizationalUnits[].accounts. Fields are passed to Account composite spec.
+                  Defaults applied: parentId (the organization's root ID), managementPolicies (from org), tags (merged with org).
+                  Rendered once the organization's root ID is observed.
+                  Use 'overrideSpec' to skip all defaults and provide complete Account spec.
+                  An account has exactly one parent: a name listed here must not also be listed
+                  under organizationalUnits[].accounts (the composition fails if it is).
+                items:
+                  type: object
+                  required:
+                    - name
+                    - email
+                  properties:
+                    name:
+                      type: string
+                      description: Account name and metadata.name for the Account composite.
+                    email:
+                      type: string
+                      description: AWS account email address. Must be unique across all AWS accounts.
+                    externalName:
+                      type: string
+                      description: |
+                        AWS Account ID to adopt (e.g., 123456789012).
+                        When set, Crossplane imports the existing account instead of creating a new one.
+                    managementPolicies:
+                      type: array
+                      description: |
+                        ManagementPolicies for this account. Overrides spec.managementPolicies if set.
+                        Use ["Observe"] to model an existing account without ever modifying, moving, or closing it.
+                      items:
+                        type: string
+                        enum:
+                          - "*"
+                          - Create
+                          - Observe
+                          - Update
+                          - Delete
+                          - LateInitialize
+                    overrideSpec:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                      description: |
+                        Complete Account spec override. When set, skips ALL defaults (parentId, managementPolicies, tag merging).
+                        The root ID is not injected: overrideSpec must carry its own parentId.
+                  x-kubernetes-preserve-unknown-fields: true
               delegatedAdministrators:
                 type: array
                 description: Delegated administrator accounts for AWS services.
@@ -169,7 +218,7 @@ spec:
                       description: AWS service principal (e.g., ipam.amazonaws.com, sso.amazonaws.com).
                     accountRef:
                       type: object
-                      description: Reference to the Account resource.
+                      description: Reference to an Account declared in spec.accounts or organizationalUnits[].accounts.
                       properties:
                         name:
                           type: string
@@ -208,7 +257,7 @@ spec:
                 x-kubernetes-preserve-unknown-fields: true
               accounts:
                 type: array
-                description: Accounts with their resolved IDs and status.
+                description: Accounts (root-level and in organizational units) with their resolved IDs and status.
                 items:
                   type: object
                   properties:

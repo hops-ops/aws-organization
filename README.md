@@ -155,6 +155,16 @@ organizationalUnits:
         managementPolicies: ["Create", "Observe", "Update", "LateInitialize"]
 ```
 
+Accounts that sit directly under the organization root (never moved into an OU) go in the top-level `accounts` list. They take the same fields as accounts in an OU; their parent is the organization's root, and they render as soon as the root ID is observed. A name may appear in only one place: listing the same account at the root and in an OU fails the composition.
+
+```yaml
+accounts:
+  - name: acme-legacy
+    email: aws-legacy@acme.example.com
+    externalName: "333333333333"
+    managementPolicies: ["Observe"]  # Read it; never modify, move, or close it
+```
+
 ### Stage 5: Delegate Administration
 
 Move service administration out of the management account.

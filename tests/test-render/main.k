@@ -816,6 +816,469 @@ _test_account_management_policies_override = metav1alpha1.CompositionTest {
 }
 
 # =============================================================================
+# Root-Level Account Tests (spec.accounts)
+# =============================================================================
+
+# Test: Root-level accounts do NOT render before the Organization is observed
+# (there is no root ID to use as parentId yet)
+_test_root_account_not_rendered_before_org_observed = metav1alpha1.CompositionTest {
+    metadata.name = "root-account-not-rendered-before-org-observed"
+    spec = {
+        compositionPath = "apis/organizations/composition.yaml"
+        xrdPath = "apis/organizations/definition.yaml"
+        timeoutSeconds = 120
+        validate = True
+        xr = {
+            apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+            kind = "Organization"
+            metadata.name = "test-org"
+            spec = {
+                accounts = [
+                    {name = "legacy", email = "legacy@example.com"}
+                ]
+            }
+        }
+        # No observedResources. resourceRefs lists every composed resource and lists
+        # are compared exactly, so this proves that no Account was rendered.
+        assertResources = [
+            {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Organization"
+                metadata.name = "test-org"
+                spec.crossplane.resourceRefs = [
+                    {
+                        apiVersion = "organizations.aws.m.upbound.io/v1beta1"
+                        kind = "Organization"
+                        name = "test-org"
+                    }
+                ]
+            }
+        ]
+    }
+}
+
+# Test: Root-level account renders with the observed root ID as parentId
+_test_root_account_with_root_parent_id = metav1alpha1.CompositionTest {
+    metadata.name = "root-account-with-root-parent-id"
+    spec = {
+        compositionPath = "apis/organizations/composition.yaml"
+        xrdPath = "apis/organizations/definition.yaml"
+        timeoutSeconds = 120
+        validate = True
+        xr = {
+            apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+            kind = "Organization"
+            metadata.name = "test-org"
+            spec = {
+                tags = {team = "platform"}
+                accounts = [
+                    {name = "legacy", email = "legacy@example.com", tags = {env = "legacy"}}
+                ]
+            }
+        }
+        observedResources = [
+            {
+                apiVersion = "organizations.aws.m.upbound.io/v1beta1"
+                kind = "Organization"
+                metadata = {
+                    name = "test-org"
+                    annotations = {"crossplane.io/composition-resource-name" = "organization"}
+                }
+                status = {
+                    conditions = [{type = "Ready", status = "True"}]
+                    atProvider = {
+                        id = "o-test123"
+                        masterAccountId = "111111111111"
+                        roots = [{id = "r-root"}]
+                    }
+                }
+            }
+        ]
+        assertResources = [
+            {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Account"
+                metadata.name = "legacy"
+                spec = {
+                    email = "legacy@example.com"
+                    parentId = "r-root"
+                    managementPolicies = ["*"]
+                    providerConfigRef = {
+                        name = "default"
+                        kind = "ProviderConfig"
+                    }
+                    tags = {
+                        "hops.ops.com.ai/managed" = "true"
+                        "hops.ops.com.ai/organization" = "test-org"
+                        team = "platform"
+                        env = "legacy"
+                    }
+                }
+            }
+            # The account is not Ready yet: no Usage is rendered, and status lists it as pending
+            {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Organization"
+                metadata.name = "test-org"
+                spec.crossplane.resourceRefs = [
+                    {
+                        apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                        kind = "Account"
+                        name = "legacy"
+                    }
+                    {
+                        apiVersion = "organizations.aws.m.upbound.io/v1beta1"
+                        kind = "Organization"
+                        name = "test-org"
+                    }
+                ]
+                status.accounts = [
+                    {name = "legacy", id = "", ready = False, adminRoleArn = ""}
+                ]
+            }
+        ]
+    }
+}
+
+# Test: Importing an existing root-level account - Observe only, adopted by account ID
+_test_root_account_import_observe_only = metav1alpha1.CompositionTest {
+    metadata.name = "root-account-import-observe-only"
+    spec = {
+        compositionPath = "apis/organizations/composition.yaml"
+        xrdPath = "apis/organizations/definition.yaml"
+        timeoutSeconds = 120
+        validate = True
+        xr = {
+            apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+            kind = "Organization"
+            metadata.name = "test-org"
+            spec = {
+                externalName = "o-test123"
+                accounts = [
+                    {
+                        name = "legacy"
+                        email = "legacy@example.com"
+                        externalName = "222222222222"
+                        managementPolicies = ["Observe"]
+                    }
+                ]
+            }
+        }
+        observedResources = [
+            {
+                apiVersion = "organizations.aws.m.upbound.io/v1beta1"
+                kind = "Organization"
+                metadata = {
+                    name = "test-org"
+                    annotations = {"crossplane.io/composition-resource-name" = "organization"}
+                }
+                status = {
+                    conditions = [{type = "Ready", status = "True"}]
+                    atProvider = {
+                        id = "o-test123"
+                        masterAccountId = "111111111111"
+                        roots = [{id = "r-root"}]
+                    }
+                }
+            }
+        ]
+        assertResources = [
+            {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Account"
+                metadata.name = "legacy"
+                spec = {
+                    email = "legacy@example.com"
+                    externalName = "222222222222"
+                    parentId = "r-root"
+                    managementPolicies = ["Observe"]
+                }
+            }
+        ]
+    }
+}
+
+# Test: Root-level account stays rendered while the Organization exists but is not Ready.
+# The render gate is the sticky root ID: un-rendering an Account composite deletes it.
+_test_root_account_stays_when_org_not_ready = metav1alpha1.CompositionTest {
+    metadata.name = "root-account-stays-when-org-not-ready"
+    spec = {
+        compositionPath = "apis/organizations/composition.yaml"
+        xrdPath = "apis/organizations/definition.yaml"
+        timeoutSeconds = 120
+        validate = True
+        xr = {
+            apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+            kind = "Organization"
+            metadata.name = "test-org"
+            spec = {
+                accounts = [
+                    {name = "legacy", email = "legacy@example.com"}
+                ]
+            }
+        }
+        observedResources = [
+            {
+                apiVersion = "organizations.aws.m.upbound.io/v1beta1"
+                kind = "Organization"
+                metadata = {
+                    name = "test-org"
+                    annotations = {"crossplane.io/composition-resource-name" = "organization"}
+                }
+                status = {
+                    conditions = [{type = "Ready", status = "False"}]
+                    atProvider = {
+                        id = "o-test123"
+                        masterAccountId = "111111111111"
+                        roots = [{id = "r-root"}]
+                    }
+                }
+            }
+        ]
+        assertResources = [
+            {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Account"
+                metadata.name = "legacy"
+                spec.parentId = "r-root"
+            }
+        ]
+    }
+}
+
+# Test: overrideSpec on a root-level account replaces the whole Account spec.
+# No defaults are injected, so parentId is whatever overrideSpec says.
+_test_root_account_override_spec = metav1alpha1.CompositionTest {
+    metadata.name = "root-account-override-spec"
+    spec = {
+        compositionPath = "apis/organizations/composition.yaml"
+        xrdPath = "apis/organizations/definition.yaml"
+        timeoutSeconds = 120
+        validate = True
+        xr = {
+            apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+            kind = "Organization"
+            metadata.name = "test-org"
+            spec = {
+                accounts = [
+                    {
+                        name = "legacy"
+                        email = "legacy@example.com"
+                        overrideSpec = {
+                            email = "legacy@example.com"
+                            parentId = "r-custom"
+                            managementPolicies = ["Observe"]
+                        }
+                    }
+                ]
+            }
+        }
+        observedResources = [
+            {
+                apiVersion = "organizations.aws.m.upbound.io/v1beta1"
+                kind = "Organization"
+                metadata = {
+                    name = "test-org"
+                    annotations = {"crossplane.io/composition-resource-name" = "organization"}
+                }
+                status = {
+                    conditions = [{type = "Ready", status = "True"}]
+                    atProvider = {
+                        id = "o-test123"
+                        masterAccountId = "111111111111"
+                        roots = [{id = "r-root"}]
+                    }
+                }
+            }
+        ]
+        assertResources = [
+            {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Account"
+                metadata.name = "legacy"
+                spec = {
+                    email = "legacy@example.com"
+                    parentId = "r-custom"
+                    managementPolicies = ["Observe"]
+                }
+            }
+        ]
+    }
+}
+
+# Test: Usage resource protects Organization from root-level Account deletion,
+# and status reports the root-level account
+_test_usage_protects_org_from_root_account = metav1alpha1.CompositionTest {
+    metadata.name = "usage-protects-org-from-root-account"
+    spec = {
+        compositionPath = "apis/organizations/composition.yaml"
+        xrdPath = "apis/organizations/definition.yaml"
+        timeoutSeconds = 120
+        validate = True
+        xr = {
+            apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+            kind = "Organization"
+            metadata.name = "test-org"
+            spec = {
+                accounts = [
+                    {name = "legacy", email = "legacy@example.com"}
+                ]
+            }
+        }
+        observedResources = [
+            {
+                apiVersion = "organizations.aws.m.upbound.io/v1beta1"
+                kind = "Organization"
+                metadata = {
+                    name = "test-org"
+                    annotations = {"crossplane.io/composition-resource-name" = "organization"}
+                }
+                status = {
+                    conditions = [{type = "Ready", status = "True"}]
+                    atProvider = {
+                        id = "o-test123"
+                        masterAccountId = "111111111111"
+                        roots = [{id = "r-root"}]
+                    }
+                }
+            }
+            {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Account"
+                metadata = {
+                    name = "legacy"
+                    annotations = {"crossplane.io/composition-resource-name" = "account-legacy"}
+                }
+                status = {
+                    conditions = [{type = "Ready", status = "True"}]
+                    accountId = "222222222222"
+                    organizationAccountAccessRoleArn = "arn:aws:iam::222222222222:role/OrganizationAccountAccessRole"
+                }
+            }
+        ]
+        assertResources = [
+            {
+                apiVersion = "protection.crossplane.io/v1beta1"
+                kind = "Usage"
+                metadata.name = "delete-account-legacy-before-test-org"
+                spec = {
+                    replayDeletion = True
+                    by = {
+                        apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                        kind = "Account"
+                        resourceRef.name = "legacy"
+                    }
+                    of = {
+                        apiVersion = "organizations.aws.m.upbound.io/v1beta1"
+                        kind = "Organization"
+                        resourceRef.name = "test-org"
+                    }
+                }
+            }
+            # Root-level accounts are reported in status like accounts in OUs
+            {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Organization"
+                metadata.name = "test-org"
+                status.accounts = [
+                    {
+                        name = "legacy"
+                        id = "222222222222"
+                        ready = True
+                        adminRoleArn = "arn:aws:iam::222222222222:role/OrganizationAccountAccessRole"
+                    }
+                ]
+            }
+        ]
+    }
+}
+
+# Test: A delegated administrator can refer to a root-level account
+_test_delegated_admin_root_account = metav1alpha1.CompositionTest {
+    metadata.name = "delegated-admin-root-account"
+    spec = {
+        compositionPath = "apis/organizations/composition.yaml"
+        xrdPath = "apis/organizations/definition.yaml"
+        timeoutSeconds = 120
+        validate = True
+        xr = {
+            apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+            kind = "Organization"
+            metadata.name = "test-org"
+            spec = {
+                accounts = [
+                    {name = "legacy", email = "legacy@example.com"}
+                ]
+                delegatedAdministrators = [
+                    {
+                        servicePrincipal = "ipam.amazonaws.com"
+                        accountRef.name = "legacy"
+                    }
+                ]
+            }
+        }
+        observedResources = [
+            {
+                apiVersion = "organizations.aws.m.upbound.io/v1beta1"
+                kind = "Organization"
+                metadata = {
+                    name = "test-org"
+                    annotations = {"crossplane.io/composition-resource-name" = "organization"}
+                }
+                status = {
+                    conditions = [{type = "Ready", status = "True"}]
+                    atProvider = {
+                        id = "o-test123"
+                        masterAccountId = "111111111111"
+                        roots = [{id = "r-root"}]
+                    }
+                }
+            }
+            {
+                apiVersion = "organizations.aws.m.upbound.io/v1beta1"
+                kind = "DelegatedAdministrator"
+                metadata = {
+                    name = "delegated-admin-0"
+                    annotations = {"crossplane.io/composition-resource-name" = "delegated-admin-0"}
+                }
+                status = {
+                    conditions = [{type = "Ready", status = "True"}]
+                }
+            }
+        ]
+        assertResources = [
+            {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Account"
+                metadata.name = "legacy"
+                spec.parentId = "r-root"
+            }
+            {
+                apiVersion = "organizations.aws.m.upbound.io/v1beta1"
+                kind = "DelegatedAdministrator"
+                metadata.name = "delegated-admin-0"
+                spec.forProvider = {
+                    servicePrincipal = "ipam.amazonaws.com"
+                    accountIdSelector.matchLabels = {
+                        "crossplane.io/claim-name" = "legacy"
+                    }
+                }
+            }
+            {
+                apiVersion = "protection.crossplane.io/v1beta1"
+                kind = "Usage"
+                metadata.name = "delete-delegated-admin-0-before-legacy"
+                spec.of = {
+                    apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                    kind = "Account"
+                    resourceRef.name = "legacy"
+                }
+            }
+        ]
+    }
+}
+
+# =============================================================================
 # Tag Merging Tests
 # =============================================================================
 
@@ -1324,8 +1787,9 @@ _test_usage_protects_account_from_delegated_admin = metav1alpha1.CompositionTest
 }
 
 # Combine all tests
-# Note: XR status is validated through make validate, not assertResources
-# (assertResources only matches composed resources, not XR status patches)
+# Note: assertResources is not exhaustive - it only checks the resources it lists.
+# To prove a resource is NOT rendered, assert the XR's spec.crossplane.resourceRefs
+# (lists are compared exactly). The XR's status can be asserted the same way.
 items = [
     # Defaults tests
     _test_defaults_provider_config
@@ -1360,6 +1824,15 @@ items = [
     _test_account_with_parent_id
     _test_account_inherits_management_policies
     _test_account_management_policies_override
+
+    # Root-level accounts (spec.accounts)
+    _test_root_account_not_rendered_before_org_observed
+    _test_root_account_with_root_parent_id
+    _test_root_account_import_observe_only
+    _test_root_account_stays_when_org_not_ready
+    _test_root_account_override_spec
+    _test_usage_protects_org_from_root_account
+    _test_delegated_admin_root_account
 
     # Tag merging
     _test_default_hops_tag
