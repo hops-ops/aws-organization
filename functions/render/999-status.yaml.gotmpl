@@ -20,7 +20,7 @@ status:
   {{- if gt (len $s.organizationalUnits) 0 }}
   organizationalUnits:
     {{- range $path, $id := $s.organizationalUnits }}
-    {{ $path }}: {{ $id | quote }}
+    {{ $path | toJson }}: {{ $id | quote }}
     {{- end }}
   {{- end }}
   {{- if gt (len $s.accounts) 0 }}

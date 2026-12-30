@@ -271,6 +271,87 @@ spec:
                       pattern: ^[0-9]{12}$
                   required:
                     - servicePrincipal
+              policies:
+                type: array
+                description: |
+                  Organization policies (service control policies and the other policy types)
+                  and what each is attached to. Policies and attachments are rendered once the
+                  organization root is observed; an attachment once its policy ID and target ID
+                  are known (stated as externalName, or observed after creation).
+                  The policy type must be in organization.enabledPolicyTypes to be attached.
+                items:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                      description: |
+                        Key of the policy: names the resources (policy-<name>) and is the policy's
+                        name in AWS unless forProvider.name states another.
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      maxLength: 63
+                    externalName:
+                      type: string
+                      description: |
+                        AWS policy ID to adopt (e.g., p-abcd1234).
+                        When set, Crossplane imports the existing policy instead of creating a new one.
+                    managementPolicies:
+                      type: array
+                      description: Management policies for this policy and its attachments. Overrides top-level if set.
+                      items:
+                        type: string
+                        enum:
+                          - "*"
+                          - Create
+                          - Observe
+                          - Update
+                          - Delete
+                          - LateInitialize
+                    type:
+                      type: string
+                      description: |
+                        Policy type: SERVICE_CONTROL_POLICY (default), RESOURCE_CONTROL_POLICY, TAG_POLICY,
+                        BACKUP_POLICY, AISERVICES_OPT_OUT_POLICY, ... Cannot be changed after creation.
+                    content:
+                      type: string
+                      description: |
+                        The policy document, as JSON text. The provider compares it with AWS by
+                        meaning (whitespace and key order do not count); it is rendered as written.
+                    forProvider:
+                      type: object
+                      description: |
+                        Override any forProvider field on the Policy resource.
+                        Keys here overwrite template defaults (tags replaces the whole tag set).
+                        Use it to import a policy as it is: `name` for its AWS name (default: the
+                        name above), `description`, and `tags` for its exact tags ({} for none).
+                      x-kubernetes-preserve-unknown-fields: true
+                    attachments:
+                      type: object
+                      description: What the policy is attached to. Each entry renders one PolicyAttachment.
+                      properties:
+                        root:
+                          type: boolean
+                          description: Attach to the organization root.
+                        organizationalUnits:
+                          type: array
+                          description: Paths from organizationalUnits[].path.
+                          items:
+                            type: string
+                        accounts:
+                          type: array
+                          description: Names of accounts declared in accounts or organizationalUnits[].accounts.
+                          items:
+                            type: string
+                        targetIds:
+                          type: array
+                          description: |
+                            IDs of targets this Organization does not declare: a root (r-...),
+                            an organizational unit (ou-...) or an account (12 digits).
+                          items:
+                            type: string
+                            pattern: ^(r-[0-9a-z]{4,32}|ou-[0-9a-z]{4,32}-[0-9a-z]{8,32}|[0-9]{12})$
+                  required:
+                    - name
+                    - content
               tags:
                 type: object
                 description: Custom tags applied to all AWS resources. Merged with default tags (hops.ops.com.ai/managed, hops.ops.com.ai/<kind>).

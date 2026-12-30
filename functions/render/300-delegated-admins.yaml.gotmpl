@@ -65,7 +65,7 @@ spec:
     apiVersion: aws.hops.ops.com.ai/v1alpha1
     kind: Account
     resourceRef:
-      name: {{ $admin.accountName }}
+      name: {{ $admin.accountName | toJson }}
 {{- end }}
 
 {{- end }}{{/* range $admin */}}

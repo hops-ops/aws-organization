@@ -98,7 +98,7 @@ spec:
 apiVersion: aws.hops.ops.com.ai/v1alpha1
 kind: Account
 metadata:
-  name: {{ $accountName }}
+  name: {{ $accountName | toJson }}
   labels: {{ $state.organization.labels | toJson }}
   annotations:
     {{ setResourceNameAnnotation (printf "account-%s" $accountName) }}
@@ -140,7 +140,7 @@ spec:
     apiVersion: aws.hops.ops.com.ai/v1alpha1
     kind: Account
     resourceRef:
-      name: {{ $accountName }}
+      name: {{ $accountName | toJson }}
   of:
     apiVersion: organizations.aws.m.upbound.io/v1beta1
     kind: OrganizationalUnit

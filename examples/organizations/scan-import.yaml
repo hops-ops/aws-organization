@@ -82,3 +82,25 @@ spec:
     # An account that is not declared here, by its ID.
     - servicePrincipal: guardduty.amazonaws.com
       accountId: "555555555555"
+
+  # Customer policies and what they are attached to. `name` is a key;
+  # forProvider states the policy's name, description and tags in AWS.
+  # AWS-managed policies (p-FullAWSAccess) are left out: AWS attaches them itself.
+  policies:
+    - name: deny-leave-organization
+      externalName: p-abcd1234
+      type: SERVICE_CONTROL_POLICY
+      content: '{"Version":"2012-10-17","Statement":[{"Sid":"DenyLeave","Effect":"Deny","Action":"organizations:LeaveOrganization","Resource":"*"}]}'
+      forProvider:
+        name: "Deny: leave organization"
+        description: ""
+        tags: {}
+      attachments:
+        root: true
+        organizationalUnits:
+          - Workloads/Prod-EU
+        accounts:
+          - legacy
+        # A target that is not declared here, by its ID.
+        targetIds:
+          - "555555555555"

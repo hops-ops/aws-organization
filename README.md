@@ -276,6 +276,21 @@ spec:
         name: prod
     - servicePrincipal: guardduty.amazonaws.com
       accountId: "555555555555"      # an account not declared here
+
+  policies:
+    - name: deny-leave               # a key
+      externalName: p-abcd1234
+      type: SERVICE_CONTROL_POLICY
+      content: '{"Version":"2012-10-17","Statement":[{"Effect":"Deny","Action":"organizations:LeaveOrganization","Resource":"*"}]}'
+      forProvider:
+        name: Deny leaving           # the policy name in AWS
+        description: ""
+        tags: {}
+      attachments:
+        root: true
+        organizationalUnits: [Workloads/Prod-EU]
+        accounts: [prod]
+        targetIds: ["555555555555"]  # a root, OU or account not declared here
 ```
 
 `forProvider` on an OU overrides any field of the OrganizationalUnit resource; on an
@@ -283,6 +298,35 @@ account it is passed to the Account composite, which overrides any field of the
 organizations Account resource. In both, `tags` replaces the whole tag set instead of
 merging into the defaults. Without `forProvider`, names and tags are written as before.
 See `examples/organizations/scan-import.yaml`.
+
+### Policies
+
+`policies` declares organization policies (service control policies and the other policy
+types) and what each is attached to. It works for new policies as well as existing ones:
+
+```yaml
+spec:
+  organization:
+    enabledPolicyTypes: [SERVICE_CONTROL_POLICY]   # a type must be enabled to be attached
+  policies:
+    - name: deny-leave
+      content: '{"Version":"2012-10-17","Statement":[{"Effect":"Deny","Action":"organizations:LeaveOrganization","Resource":"*"}]}'
+      attachments:
+        organizationalUnits: [Workloads]
+```
+
+- `name` is a key: it names the resources and is the policy's name in AWS unless
+  `forProvider.name` states another. `type` defaults to `SERVICE_CONTROL_POLICY`.
+- `content` is the policy document as JSON text. The provider compares it with AWS by
+  meaning (whitespace and key order do not count).
+- `attachments` lists targets: `root: true`, `organizationalUnits` (paths), `accounts`
+  (names of accounts declared here) and `targetIds` (any root, OU or account ID).
+- Policies and attachments are rendered once the organization root is observed. An
+  attachment needs two IDs, the policy's and the target's: stated as `externalName` they
+  are known at once, otherwise as soon as the policy, OU or account has been created.
+- A policy and its attachments share `policies[].managementPolicies`.
+- AWS-managed policies (`p-FullAWSAccess`) are not meant to be listed: AWS attaches them
+  itself, and the provider warns that an AWS-managed policy cannot be imported.
 
 ## Status
 

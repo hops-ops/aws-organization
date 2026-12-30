@@ -1,0 +1,39 @@
+# code: language=yaml
+# yaml-language-server: $schema=../../.up/json/models/index.schema.json
+
+#
+# Observed Policies State
+# =======================
+# Extract Policy observations from $.observed.resources.
+# Sets $state.observed.policies slice as map[name] -> {ready, id, resourceName}.
+#
+
+{{- $raw := $.observed.resources | default dict }}
+{{- $eff := $state.spec.effective }}
+{{- $policies := dict }}
+
+{{- range $policy := $eff.policies }}
+  {{- $resourceName := printf "policy-%s" $policy.name }}
+
+  {{- $entry := get $raw $resourceName | default dict }}
+  {{- $resource := $entry.resource | default dict }}
+  {{- $status := $resource.status | default dict }}
+  {{- $atProvider := $status.atProvider | default dict }}
+
+  # Check readiness from conditions
+  {{- $ready := false }}
+  {{- range ($status.conditions | default list) }}
+    {{- if and (eq .type "Ready") (eq .status "True") }}
+      {{- $ready = true }}
+    {{- end }}
+  {{- end }}
+
+  {{- $policies = set $policies $policy.name (dict
+    "ready" $ready
+    "id" ($atProvider.id | default "")
+    "resourceName" $resourceName
+  ) }}
+{{- end }}
+
+# Set observed.policies slice
+{{- $state = set $state "observed" (merge $state.observed (dict "policies" $policies)) }}

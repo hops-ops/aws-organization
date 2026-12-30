@@ -16,7 +16,7 @@
 apiVersion: aws.hops.ops.com.ai/v1alpha1
 kind: Account
 metadata:
-  name: {{ $account.name }}
+  name: {{ $account.name | toJson }}
   labels: {{ $state.organization.labels | toJson }}
   annotations:
     {{ setResourceNameAnnotation $account.resourceName }}
@@ -58,7 +58,7 @@ spec:
     apiVersion: aws.hops.ops.com.ai/v1alpha1
     kind: Account
     resourceRef:
-      name: {{ $account.name }}
+      name: {{ $account.name | toJson }}
   of:
     apiVersion: organizations.aws.m.upbound.io/v1beta1
     kind: Organization

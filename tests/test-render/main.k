@@ -2533,6 +2533,358 @@ _test_import_everything = metav1alpha1.CompositionTest {
 # Note: assertResources is not exhaustive - it only checks the resources it lists.
 # To prove a resource is NOT rendered, assert the XR's spec.crossplane.resourceRefs
 # (lists are compared exactly). The XR's status can be asserted the same way.
+# -----------------------------------------------------------------------------
+# Account keys that YAML reads as something other than a string
+# -----------------------------------------------------------------------------
+
+# Test: account keys that are all digits or read as true/null/on stay the names given
+_test_account_keys_that_read_as_other_types = metav1alpha1.CompositionTest {
+    metadata.name = "account-keys-that-read-as-other-types"
+    spec = {
+        compositionPath = "apis/organizations/composition.yaml"
+        xrdPath = "apis/organizations/definition.yaml"
+        timeoutSeconds = 120
+        validate = True
+        xr = {
+            apiVersion = _api
+            kind = "Organization"
+            metadata.name = "test-org"
+            spec = {
+                managementPolicies = ["Observe"]
+                # The OU path "123" is also a key of status.organizationalUnits
+                organizationalUnits = [{
+                    path = "123"
+                    externalName = "ou-ab12-numeric1"
+                    accounts = [
+                        {name = "123456", email = "digits@test.com", externalName = "222222222222"}
+                        {name = "true", email = "true@test.com", externalName = "333333333333"}
+                    ]
+                }]
+                accounts = [
+                    {name = "null", email = "null@test.com", externalName = "444444444444"}
+                    {name = "on", email = "on@test.com"}
+                ]
+                delegatedAdministrators = [
+                    {servicePrincipal = "ipam.amazonaws.com", accountRef.name = "on"}
+                ]
+            }
+        }
+        observedResources = [
+            _obs_org
+            _obs_ou("ou-123", "ou-ab12-numeric1")
+            _obs_account("null", "444444444444")
+            _obs_account("on", "555555555555")
+            {
+                apiVersion = _mr
+                kind = "DelegatedAdministrator"
+                metadata = {
+                    name = "delegated-admin-0"
+                    annotations = {"crossplane.io/composition-resource-name" = "delegated-admin-0"}
+                }
+                status.conditions = [{type = "Ready", status = "True"}]
+            }
+        ]
+        assertResources = [
+            {
+                apiVersion = _api
+                kind = "Account"
+                metadata.name = "123456"
+                spec.externalName = "222222222222"
+            }
+            {
+                apiVersion = _api
+                kind = "Account"
+                metadata.name = "true"
+                spec.externalName = "333333333333"
+            }
+            {
+                apiVersion = _api
+                kind = "Account"
+                metadata.name = "null"
+                spec.externalName = "444444444444"
+            }
+            {
+                apiVersion = _api
+                kind = "Account"
+                metadata.name = "on"
+                spec.email = "on@test.com"
+            }
+            # Usages refer to the accounts by the same names
+            {
+                apiVersion = "protection.crossplane.io/v1beta1"
+                kind = "Usage"
+                metadata.name = "delete-123456-before-ou-123"
+                spec.by = {kind = "Account", resourceRef.name = "123456"}
+            }
+            {
+                apiVersion = "protection.crossplane.io/v1beta1"
+                kind = "Usage"
+                metadata.name = "delete-true-before-ou-123"
+                spec.by = {kind = "Account", resourceRef.name = "true"}
+            }
+            {
+                apiVersion = "protection.crossplane.io/v1beta1"
+                kind = "Usage"
+                metadata.name = "delete-account-null-before-test-org"
+                spec.by = {kind = "Account", resourceRef.name = "null"}
+            }
+            {
+                apiVersion = "protection.crossplane.io/v1beta1"
+                kind = "Usage"
+                metadata.name = "delete-account-on-before-test-org"
+                spec.by = {kind = "Account", resourceRef.name = "on"}
+            }
+            {
+                apiVersion = "protection.crossplane.io/v1beta1"
+                kind = "Usage"
+                metadata.name = "delete-delegated-admin-0-before-on"
+                spec.of = {kind = "Account", resourceRef.name = "on"}
+            }
+            {
+                apiVersion = _mr
+                kind = "DelegatedAdministrator"
+                metadata.name = "delegated-admin-0"
+                spec.forProvider.accountIdSelector.matchLabels = {"hops.ops.com.ai/account" = "on"}
+            }
+            {
+                apiVersion = _api
+                kind = "Organization"
+                metadata.name = "test-org"
+                status.organizationalUnits = {"123" = "ou-ab12-numeric1"}
+            }
+        ]
+    }
+}
+
+# -----------------------------------------------------------------------------
+# Policies and their attachments
+# -----------------------------------------------------------------------------
+
+_scp = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"DenyLeave\",\"Effect\":\"Deny\",\"Action\":\"organizations:LeaveOrganization\",\"Resource\":\"*\"}]}"
+
+_obs_policy = lambda key: str, id: str -> any {
+    {
+        apiVersion = _mr
+        kind = "Policy"
+        metadata = {
+            name = "policy-${key}"
+            annotations = {"crossplane.io/composition-resource-name" = "policy-${key}"}
+        }
+        status = {
+            conditions = [{type = "Ready", status = "True"}]
+            atProvider.id = id
+        }
+    }
+}
+
+_obs_attachment = lambda name: str -> any {
+    {
+        apiVersion = _mr
+        kind = "PolicyAttachment"
+        metadata = {
+            name = name
+            annotations = {"crossplane.io/composition-resource-name" = name}
+        }
+        status.conditions = [{type = "Ready", status = "True"}]
+    }
+}
+
+_attachment = lambda name: str, target: str, policy: str, policies: [str] -> any {
+    {
+        apiVersion = _mr
+        kind = "PolicyAttachment"
+        metadata = {
+            name = name
+            annotations = {"crossplane.io/external-name" = "${target}:${policy}"}
+        }
+        spec = {
+            managementPolicies = policies
+            forProvider = {
+                policyId = policy
+                targetId = target
+                "(length(keys(@)))" = 2
+            }
+        }
+    }
+}
+
+# Test: an existing policy and its attachments, Observe-only, exactly as stated
+_test_policy_import = metav1alpha1.CompositionTest {
+    metadata.name = "policy-import"
+    spec = {
+        compositionPath = "apis/organizations/composition.yaml"
+        xrdPath = "apis/organizations/definition.yaml"
+        timeoutSeconds = 120
+        validate = True
+        xr = {
+            apiVersion = _api
+            kind = "Organization"
+            metadata.name = "test-org"
+            spec = {
+                externalName = "o-test123"
+                managementPolicies = ["Observe"]
+                tags = {Owner = "platform"}
+                organizationalUnits = [{
+                    path = "Workloads/Prod"
+                    externalName = "ou-ab12-prod0001"
+                    accounts = [{name = "prod", email = "prod@test.com", externalName = "333333333333"}]
+                }]
+                accounts = [{name = "legacy", email = "legacy@test.com", externalName = "444444444444"}]
+                policies = [
+                    {
+                        name = "deny-leave"
+                        externalName = "p-abcd1234"
+                        type = "SERVICE_CONTROL_POLICY"
+                        content = _scp
+                        forProvider = {
+                            name = "Deny: leave organization #1"
+                            description = ""
+                            tags = {}
+                        }
+                        attachments = {
+                            root = True
+                            organizationalUnits = ["Workloads/Prod"]
+                            accounts = ["prod", "legacy"]
+                            targetIds = ["555555555555", "ou-ab12-other001"]
+                        }
+                    }
+                    # A policy that is attached to nothing, with its own tags
+                    {
+                        name = "tag-policy"
+                        externalName = "p-tag00001"
+                        type = "TAG_POLICY"
+                        content = "{\"tags\":{}}"
+                        forProvider.tags = {CostCenter = "1234"}
+                    }
+                ]
+            }
+        }
+        # Only the organization is observed: every other ID is stated.
+        observedResources = [_obs_org]
+        assertResources = [
+            {
+                apiVersion = _mr
+                kind = "Policy"
+                metadata = {
+                    name = "policy-deny-leave"
+                    annotations = {"crossplane.io/external-name" = "p-abcd1234"}
+                }
+                spec = {
+                    managementPolicies = ["Observe"]
+                    forProvider = {
+                        name = "Deny: leave organization #1"
+                        type = "SERVICE_CONTROL_POLICY"
+                        content = _scp
+                        description = ""
+                        "(length(keys(tags)))" = 0
+                        "(length(keys(@)))" = 5
+                    }
+                }
+            }
+            {
+                apiVersion = _mr
+                kind = "Policy"
+                metadata = {
+                    name = "policy-tag-policy"
+                    annotations = {"crossplane.io/external-name" = "p-tag00001"}
+                }
+                spec.forProvider = {
+                    name = "tag-policy"
+                    type = "TAG_POLICY"
+                    content = "{\"tags\":{}}"
+                    tags = {CostCenter = "1234"}
+                    "(length(keys(tags)))" = 1
+                    "(length(keys(@)))" = 4
+                }
+            }
+            _attachment("attach-deny-leave-to-root", "r-root", "p-abcd1234", ["Observe"])
+            _attachment("attach-deny-leave-to-ou-workloads-prod", "ou-ab12-prod0001", "p-abcd1234", ["Observe"])
+            _attachment("attach-deny-leave-to-account-prod", "333333333333", "p-abcd1234", ["Observe"])
+            _attachment("attach-deny-leave-to-account-legacy", "444444444444", "p-abcd1234", ["Observe"])
+            _attachment("attach-deny-leave-to-555555555555", "555555555555", "p-abcd1234", ["Observe"])
+            _attachment("attach-deny-leave-to-ou-ab12-other001", "ou-ab12-other001", "p-abcd1234", ["Observe"])
+        ]
+    }
+}
+
+# Test: a new policy is created with the package's name and tags, and attached
+# once its ID and the targets' IDs are observed
+_test_policy_create_and_attach = metav1alpha1.CompositionTest {
+    metadata.name = "policy-create-and-attach"
+    spec = {
+        compositionPath = "apis/organizations/composition.yaml"
+        xrdPath = "apis/organizations/definition.yaml"
+        timeoutSeconds = 120
+        validate = True
+        xr = {
+            apiVersion = _api
+            kind = "Organization"
+            metadata.name = "test-org"
+            spec = {
+                organizationalUnits = [{
+                    path = "Workloads"
+                    accounts = [{name = "prod", email = "prod@test.com"}]
+                }]
+                policies = [{
+                    name = "deny-leave"
+                    content = _scp
+                    managementPolicies = ["Create", "Observe", "Update", "LateInitialize"]
+                    attachments = {
+                        root = True
+                        organizationalUnits = ["Workloads"]
+                        accounts = ["prod"]
+                    }
+                }]
+            }
+        }
+        observedResources = [
+            _obs_org
+            _obs_ou("ou-workloads", "ou-ab12-work0001")
+            _obs_account("prod", "333333333333")
+            _obs_policy("deny-leave", "p-new12345")
+            # One attachment exists already: its Usage protects the policy
+            _obs_attachment("attach-deny-leave-to-root")
+        ]
+        assertResources = [
+            {
+                apiVersion = _mr
+                kind = "Policy"
+                metadata = {
+                    name = "policy-deny-leave"
+                    "(contains(keys(annotations), 'crossplane.io/external-name'))" = False
+                }
+                spec = {
+                    managementPolicies = ["Create", "Observe", "Update", "LateInitialize"]
+                    forProvider = {
+                        name = "deny-leave"
+                        type = "SERVICE_CONTROL_POLICY"
+                        content = _scp
+                        tags = {
+                            "hops.ops.com.ai/managed" = "true"
+                            "hops.ops.com.ai/organization" = "test-org"
+                        }
+                        "(length(keys(@)))" = 4
+                    }
+                }
+            }
+            _attachment("attach-deny-leave-to-root", "r-root", "p-new12345", ["Create", "Observe", "Update", "LateInitialize"])
+            _attachment("attach-deny-leave-to-ou-workloads", "ou-ab12-work0001", "p-new12345", ["Create", "Observe", "Update", "LateInitialize"])
+            _attachment("attach-deny-leave-to-account-prod", "333333333333", "p-new12345", ["Create", "Observe", "Update", "LateInitialize"])
+            {
+                apiVersion = "protection.crossplane.io/v1beta1"
+                kind = "Usage"
+                metadata.name = "delete-attach-deny-leave-to-root-before-policy-deny-leave"
+                spec = {
+                    replayDeletion = True
+                    by = {apiVersion = _mr, kind = "PolicyAttachment", resourceRef.name = "attach-deny-leave-to-root"}
+                    of = {apiVersion = _mr, kind = "Policy", resourceRef.name = "policy-deny-leave"}
+                }
+            }
+        ]
+    }
+}
+
+
 items = [
     # Defaults tests
     _test_defaults_provider_config
@@ -2602,4 +2954,11 @@ items = [
     _test_delegated_admin_by_account_id
     _test_delegated_admin_selects_account_by_label
     _test_import_everything
+
+    # Account keys YAML would read as numbers or keywords
+    _test_account_keys_that_read_as_other_types
+
+    # Policies and their attachments
+    _test_policy_import
+    _test_policy_create_and_attach
 ]
