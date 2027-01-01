@@ -1,0 +1,126 @@
+# code: language=yaml
+# yaml-language-server: $schema=../../.up/json/models/index.schema.json
+
+#
+# Policies Computed State
+# =======================
+# Set $state.organization.policies slice with render flag and computed items.
+# Each policy lists its attachments with the two IDs the provider needs.
+#
+# The provider identifies an attachment by <targetId>:<policyId>, built from
+# forProvider (not from the external-name annotation), so an attachment is rendered
+# once both IDs are known:
+# - the policy ID: policies[].externalName, else the observed Policy's id
+# - the target ID: the observed root ID; an organizational unit's externalName, else
+#   its observed id; an account's externalName, else its observed account ID; or a
+#   target ID given as such
+# Both are IDs, which do not go away: an attachment is never un-rendered because
+# something stopped being Ready.
+#
+
+{{- $eff := $state.spec.effective }}
+{{- $obs := $state.observed }}
+{{- $raw := $.observed.resources | default dict }}
+
+# Render once the root EXISTS (root ID observed), like root-level accounts
+{{- $rootId := $obs.organization.rootId }}
+{{- $render := ne $rootId "" }}
+
+# Organizational units by path: resource name and ID
+{{- $ouByPath := dict }}
+{{- range $ou := $eff.organizationalUnits }}
+  {{- $ouObs := get $obs.ous $ou.path }}
+  {{- $ouByPath = set $ouByPath $ou.path (dict
+    "resourceName" $ouObs.resourceName
+    "id" ($ou.externalName | default $ouObs.id | default "")
+  ) }}
+{{- end }}
+
+# Declared accounts by name: the ID the spec states, else the observed one
+{{- $declared := $eff.accounts }}
+{{- range $ou := $eff.organizationalUnits }}
+  {{- $declared = concat $declared ($ou.accounts | default list) }}
+{{- end }}
+{{- $accountIdByName := dict }}
+{{- range $account := $declared }}
+  {{- $accountId := $account.externalName | default (($account.overrideSpec | default dict).externalName) | default (get $obs.accounts $account.name).id | default "" | toString }}
+  {{- $accountIdByName = set $accountIdByName $account.name (regexMatch "^[0-9]{12}$" $accountId | ternary $accountId "") }}
+{{- end }}
+
+{{- $items := list }}
+{{- $seen := dict }}
+
+{{- range $policy := $eff.policies }}
+  {{- $policyObs := get $obs.policies $policy.name }}
+  {{- if hasKey $seen $policyObs.resourceName }}
+    {{- fail (printf "policy %q is declared more than once in spec.policies" $policy.name) }}
+  {{- end }}
+  {{- $seen = set $seen $policyObs.resourceName true }}
+  {{- $policyId := $policy.externalName | default $policyObs.id | default "" }}
+  {{- $attachments := $policy.attachments | default dict }}
+
+  # Targets: key (names the resource) and ID
+  {{- $targets := list }}
+  {{- if $attachments.root }}
+    {{- $targets = append $targets (dict "key" "root" "id" $rootId) }}
+  {{- end }}
+  {{- range $path := ($attachments.organizationalUnits | default list) }}
+    {{- if not (hasKey $ouByPath $path) }}
+      {{- fail (printf "policy %q is attached to organizational unit %q, which is not in spec.organizationalUnits" $policy.name $path) }}
+    {{- end }}
+    {{- $ou := get $ouByPath $path }}
+    {{- $targets = append $targets (dict "key" $ou.resourceName "id" $ou.id) }}
+  {{- end }}
+  {{- range $accountName := ($attachments.accounts | default list) }}
+    {{- if not (hasKey $accountIdByName $accountName) }}
+      {{- fail (printf "policy %q is attached to account %q, which is not declared in spec.accounts or under an organizational unit (use attachments.targetIds for its account ID)" $policy.name $accountName) }}
+    {{- end }}
+    {{- $targets = append $targets (dict "key" (printf "account-%s" $accountName) "id" (get $accountIdByName $accountName)) }}
+  {{- end }}
+  {{- range $targetId := ($attachments.targetIds | default list) }}
+    {{- $targets = append $targets (dict "key" (lower $targetId) "id" $targetId) }}
+  {{- end }}
+
+  {{- $attachmentItems := list }}
+  {{- range $target := $targets }}
+    {{- $resourceName := printf "attach-%s-to-%s" $policy.name $target.key }}
+    {{- if hasKey $seen $resourceName }}
+      {{- fail (printf "policy %q: two of its attachments would both be named %q" $policy.name $resourceName) }}
+    {{- end }}
+    {{- $seen = set $seen $resourceName true }}
+
+    # Readiness of the attachment, for its Usage only
+    {{- $attachmentReady := false }}
+    {{- range (((get $raw $resourceName | default dict).resource | default dict).status | default dict).conditions | default list }}
+      {{- if and (eq .type "Ready") (eq .status "True") }}
+        {{- $attachmentReady = true }}
+      {{- end }}
+    {{- end }}
+
+    {{- $attachmentItems = append $attachmentItems (dict
+      "resourceName" $resourceName
+      "targetId" $target.id
+      "render" (and (ne $policyId "") (ne $target.id ""))
+      "protect" (and $policyObs.ready $attachmentReady)
+    ) }}
+  {{- end }}
+
+  {{- $items = append $items (dict
+    "name" $policy.name
+    "resourceName" $policyObs.resourceName
+    "externalName" ($policy.externalName | default "")
+    "id" $policyId
+    "managementPolicies" ($policy.managementPolicies | default $eff.managementPolicies)
+    "type" ($policy.type | default "SERVICE_CONTROL_POLICY")
+    "content" $policy.content
+    "forProvider" ($policy.forProvider | default dict)
+    "attachments" $attachmentItems
+  ) }}
+{{- end }}
+
+# Set organization.policies slice
+{{- $policiesSlice := dict
+  "render" $render
+  "items" $items
+}}
+{{- $state = set $state "organization" (merge $state.organization (dict "policies" $policiesSlice)) }}

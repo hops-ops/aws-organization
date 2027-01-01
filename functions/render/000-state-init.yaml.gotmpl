@@ -21,6 +21,13 @@
 # Extract organization settings
 {{- $organization := $spec.organization | default dict }}
 
+# enabledPolicyTypes is exact when stated: an empty list means "none enabled".
+# (`default` cannot tell an empty list from an absent one, hence hasKey.)
+{{- $enabledPolicyTypes := list "SERVICE_CONTROL_POLICY" "TAG_POLICY" "BACKUP_POLICY" "AISERVICES_OPT_OUT_POLICY" }}
+{{- if hasKey $organization "enabledPolicyTypes" }}
+  {{- $enabledPolicyTypes = $organization.enabledPolicyTypes | default list }}
+{{- end }}
+
 {{- /* Default labels/tags: managed=true + <kind>=<name> */}}
 {{- $defaults := dict
   "hops.ops.com.ai/managed" "true"
@@ -44,12 +51,14 @@
       "organization" (dict
         "managementPolicies" ($organization.managementPolicies | default ($spec.managementPolicies | default (list "*")))
         "featureSet" ($organization.featureSet | default "ALL")
-        "enabledPolicyTypes" ($organization.enabledPolicyTypes | default (list "SERVICE_CONTROL_POLICY" "TAG_POLICY" "BACKUP_POLICY" "AISERVICES_OPT_OUT_POLICY"))
+        "enabledPolicyTypes" $enabledPolicyTypes
         "awsServiceAccessPrincipals" ($organization.awsServiceAccessPrincipals | default list)
         "passThrough" $organization
       )
       "organizationalUnits" ($spec.organizationalUnits | default list)
+      "accounts" ($spec.accounts | default list)
       "delegatedAdministrators" ($spec.delegatedAdministrators | default list)
+      "policies" ($spec.policies | default list)
       "tags" $tags
       "labels" $labels
     )

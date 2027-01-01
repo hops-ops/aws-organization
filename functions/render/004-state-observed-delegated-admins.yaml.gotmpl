@@ -30,7 +30,7 @@
 
   {{- $delegatedAdmins = set $delegatedAdmins (toString $index) (dict
     "ready" $ready
-    "accountName" $admin.accountRef.name
+    "accountName" (($admin.accountRef | default dict).name | default "")
     "servicePrincipal" $admin.servicePrincipal
     "resourceName" $resourceName
   ) }}

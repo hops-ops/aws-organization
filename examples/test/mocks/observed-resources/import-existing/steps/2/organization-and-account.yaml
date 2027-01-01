@@ -1,0 +1,35 @@
+# Step 2: Organization and the root-level account are Ready,
+# so the Usage protecting the Organization renders and status reports the account
+---
+apiVersion: organizations.aws.m.upbound.io/v1beta1
+kind: Organization
+metadata:
+  name: my-org
+  namespace: default
+  annotations:
+    gotemplating.fn.crossplane.io/composition-resource-name: "organization"
+    crossplane.io/composition-resource-name: "organization"
+status:
+  conditions:
+    - type: Ready
+      status: "True"
+  atProvider:
+    id: o-abc123xyz
+    masterAccountId: "111111111111"
+    roots:
+      - id: r-root123
+---
+apiVersion: aws.hops.ops.com.ai/v1alpha1
+kind: Account
+metadata:
+  name: legacy
+  namespace: default
+  annotations:
+    gotemplating.fn.crossplane.io/composition-resource-name: "account-legacy"
+    crossplane.io/composition-resource-name: "account-legacy"
+status:
+  conditions:
+    - type: Ready
+      status: "True"
+  accountId: "222222222222"
+  organizationAccountAccessRoleArn: arn:aws:iam::222222222222:role/OrganizationAccountAccessRole

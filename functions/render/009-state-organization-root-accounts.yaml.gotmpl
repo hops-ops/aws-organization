@@ -1,0 +1,62 @@
+# code: language=yaml
+# yaml-language-server: $schema=../../.up/json/models/index.schema.json
+
+#
+# Root-Level Accounts Computed State
+# ==================================
+# Set $state.organization.rootAccounts slice with render flag and computed items.
+# These are spec.accounts: accounts whose parent is the organization root, not an OU.
+# Accounts under OUs are computed and rendered with their OU (007 / 200).
+#
+
+{{- $eff := $state.spec.effective }}
+{{- $obs := $state.observed }}
+
+# An account has exactly one parent. A name declared both here and under an OU would
+# render two Account composites with one name, and which parent wins would depend on
+# which OUs are ready. Refuse instead of guessing: a wrong guess moves a live account.
+{{- $ouOfAccount := dict }}
+{{- range $ou := $eff.organizationalUnits }}
+  {{- range $account := ($ou.accounts | default list) }}
+    {{- $ouOfAccount = set $ouOfAccount $account.name $ou.path }}
+  {{- end }}
+{{- end }}
+
+# Render once the root EXISTS (root ID observed). Deliberately not gated on the
+# Organization being Ready: un-rendering an Account composite deletes it, and with
+# Delete in its managementPolicies that closes the AWS account.
+{{- $rootId := $obs.organization.rootId }}
+{{- $render := ne $rootId "" }}
+
+{{- $items := list }}
+{{- $seen := dict }}
+{{- range $account := $eff.accounts }}
+  {{- if hasKey $ouOfAccount $account.name }}
+    {{- fail (printf "account %q is declared in spec.accounts (organization root) and under organizational unit %q; an account has exactly one parent" $account.name (get $ouOfAccount $account.name)) }}
+  {{- end }}
+  {{- if hasKey $seen $account.name }}
+    {{- fail (printf "account %q is declared more than once in spec.accounts" $account.name) }}
+  {{- end }}
+  {{- $seen = set $seen $account.name true }}
+
+  {{- $accountObs := get $obs.accounts $account.name }}
+  {{- $items = append $items (dict
+    "name" $account.name
+    "resourceName" $accountObs.resourceName
+    "email" $account.email
+    "externalName" ($account.externalName | default "")
+    "parentId" $rootId
+    "managementPolicies" ($account.managementPolicies | default $eff.managementPolicies)
+    "tags" (merge (dict) $eff.tags ($account.tags | default dict))
+    "forProvider" ($account.forProvider | default dict)
+    "overrideSpec" ($account.overrideSpec | default dict)
+    "protect" (and $obs.organization.ready $accountObs.ready)
+  ) }}
+{{- end }}
+
+# Set organization.rootAccounts slice
+{{- $rootAccountsSlice := dict
+  "render" $render
+  "items" $items
+}}
+{{- $state = set $state "organization" (merge $state.organization (dict "rootAccounts" $rootAccountsSlice)) }}

@@ -27,9 +27,13 @@ metadata:
 spec:
   managementPolicies: {{ toJson $ou.managementPolicies }}
   forProvider:
-    name: {{ $ou.name }}
+    name: {{ $ou.name | toJson }}
     parentId: {{ $ou.parentId | quote }}
     tags: {{ toJson $state.organization.tags }}
+    {{- /* organizationalUnits[].forProvider: keys here overwrite the ones above */}}
+    {{- range $key, $value := $ou.forProvider }}
+    {{ $key }}: {{ toJson $value }}
+    {{- end }}
   providerConfigRef:
     name: {{ $state.organization.providerConfig.name }}
     kind: {{ $state.organization.providerConfig.kind }}
@@ -94,7 +98,7 @@ spec:
 apiVersion: aws.hops.ops.com.ai/v1alpha1
 kind: Account
 metadata:
-  name: {{ $accountName }}
+  name: {{ $accountName | toJson }}
   labels: {{ $state.organization.labels | toJson }}
   annotations:
     {{ setResourceNameAnnotation (printf "account-%s" $accountName) }}
@@ -117,6 +121,9 @@ spec:
     {{- range $tk, $tv := $mergedTags }}
     {{ $tk }}: {{ quote $tv }}
     {{- end }}
+  {{- with $account.forProvider }}
+  forProvider: {{ toJson . }}
+  {{- end }}
   {{- end }}
 ---
 {{- /* Usage: Delete Account before OU */}}
@@ -133,7 +140,7 @@ spec:
     apiVersion: aws.hops.ops.com.ai/v1alpha1
     kind: Account
     resourceRef:
-      name: {{ $accountName }}
+      name: {{ $accountName | toJson }}
   of:
     apiVersion: organizations.aws.m.upbound.io/v1beta1
     kind: OrganizationalUnit

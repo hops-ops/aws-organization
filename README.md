@@ -155,6 +155,16 @@ organizationalUnits:
         managementPolicies: ["Create", "Observe", "Update", "LateInitialize"]
 ```
 
+Accounts that sit directly under the organization root (never moved into an OU) go in the top-level `accounts` list. They take the same fields as accounts in an OU; their parent is the organization's root, and they render as soon as the root ID is observed. A name may appear in only one place: listing the same account at the root and in an OU fails the composition.
+
+```yaml
+accounts:
+  - name: acme-legacy
+    email: aws-legacy@acme.example.com
+    externalName: "333333333333"
+    managementPolicies: ["Observe"]  # Read it; never modify, move, or close it
+```
+
 ### Stage 5: Delegate Administration
 
 Move service administration out of the management account.
@@ -218,6 +228,105 @@ spec:
   tags:
     organization: acme
 ```
+
+A delegated administrator names its account with `accountRef` (an account declared in this
+Organization) or with `accountId` (any account, by its 12-digit ID). AWS identifies a
+registration by `<account ID>/<service principal>`. When the account ID is stated, either
+as `accountId` or as the `externalName` of the account referred to, it is used directly;
+otherwise the provider resolves it from the account once it exists.
+
+### Stage 6: Observe an Existing Organization Exactly As It Is
+
+Adopting (Stage 1 and 4) lets Crossplane manage what exists, and it writes the package's
+defaults: accounts named after their key, default tags on OUs and accounts, four enabled
+policy types. To model an organization without changing anything, state what AWS holds and
+use `managementPolicies: ["Observe"]`:
+
+```yaml
+spec:
+  externalName: o-abc123def4
+  managementPolicies: ["Observe"]
+
+  organization:
+    managementPolicies: ["Observe"]
+    featureSet: ALL
+    enabledPolicyTypes:              # exactly these; [] means none
+      - SERVICE_CONTROL_POLICY
+    awsServiceAccessPrincipals:
+      - sso.amazonaws.com
+
+  organizationalUnits:
+    - path: Workloads/Prod-EU        # a key: letters, digits and dashes
+      externalName: ou-ab12-prod0001
+      forProvider:
+        name: Prod EU                # the OU name in AWS
+        tags: {}                     # the exact tags: none
+      accounts:
+        - name: prod                 # a key: a Kubernetes name
+          email: aws+prod@example.com
+          externalName: "333333333333"
+          forProvider:
+            name: Acme Prod          # the account name in AWS
+            tags:                    # the exact tags
+              Environment: prod
+
+  delegatedAdministrators:
+    - servicePrincipal: ipam.amazonaws.com
+      accountRef:
+        name: prod
+    - servicePrincipal: guardduty.amazonaws.com
+      accountId: "555555555555"      # an account not declared here
+
+  policies:
+    - name: deny-leave               # a key
+      externalName: p-abcd1234
+      type: SERVICE_CONTROL_POLICY
+      content: '{"Version":"2012-10-17","Statement":[{"Effect":"Deny","Action":"organizations:LeaveOrganization","Resource":"*"}]}'
+      forProvider:
+        name: Deny leaving           # the policy name in AWS
+        description: ""
+        tags: {}
+      attachments:
+        root: true
+        organizationalUnits: [Workloads/Prod-EU]
+        accounts: [prod]
+        targetIds: ["555555555555"]  # a root, OU or account not declared here
+```
+
+`forProvider` on an OU overrides any field of the OrganizationalUnit resource; on an
+account it is passed to the Account composite, which overrides any field of the
+organizations Account resource. In both, `tags` replaces the whole tag set instead of
+merging into the defaults. Without `forProvider`, names and tags are written as before.
+See `examples/organizations/scan-import.yaml`.
+
+### Policies
+
+`policies` declares organization policies (service control policies and the other policy
+types) and what each is attached to. It works for new policies as well as existing ones:
+
+```yaml
+spec:
+  organization:
+    enabledPolicyTypes: [SERVICE_CONTROL_POLICY]   # a type must be enabled to be attached
+  policies:
+    - name: deny-leave
+      content: '{"Version":"2012-10-17","Statement":[{"Effect":"Deny","Action":"organizations:LeaveOrganization","Resource":"*"}]}'
+      attachments:
+        organizationalUnits: [Workloads]
+```
+
+- `name` is a key: it names the resources and is the policy's name in AWS unless
+  `forProvider.name` states another. `type` defaults to `SERVICE_CONTROL_POLICY`.
+- `content` is the policy document as JSON text. The provider compares it with AWS by
+  meaning (whitespace and key order do not count).
+- `attachments` lists targets: `root: true`, `organizationalUnits` (paths), `accounts`
+  (names of accounts declared here) and `targetIds` (any root, OU or account ID).
+- Policies and attachments are rendered once the organization root is observed. An
+  attachment needs two IDs, the policy's and the target's: stated as `externalName` they
+  are known at once, otherwise as soon as the policy, OU or account has been created.
+- A policy and its attachments share `policies[].managementPolicies`.
+- AWS-managed policies (`p-FullAWSAccess`) are not meant to be listed: AWS attaches them
+  itself, and the provider warns that an AWS-managed policy cannot be imported.
 
 ## Status
 

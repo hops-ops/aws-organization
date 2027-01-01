@@ -21,5 +21,12 @@ spec:
   organizationalUnits:
     - path: Security
     - path: Infrastructure
+  # Existing account that sits directly under the organization root (not in any OU).
+  # Observe only: Crossplane reads it but never modifies, moves, or closes it.
+  accounts:
+    - name: legacy
+      email: legacy@example.com  # Must match the existing account
+      externalName: "222222222222"  # Existing account ID
+      managementPolicies: ["Observe"]
   tags:
     organization: my-org

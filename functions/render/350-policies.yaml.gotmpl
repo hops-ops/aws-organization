@@ -1,0 +1,90 @@
+# code: language=yaml
+# yaml-language-server: $schema=../../.up/json/models/index.schema.json
+
+#
+# Policies, Policy Attachments, and Usage Resources
+# =================================================
+# Renders spec.policies: organization policies (service control policies and the
+# other policy types), what each is attached to, and Usage protection.
+# See 009-state-organization-policies for how an attachment gets its two IDs.
+#
+
+{{- if $state.organization.policies.render }}
+
+{{- range $policy := $state.organization.policies.items }}
+---
+apiVersion: organizations.aws.m.upbound.io/v1beta1
+kind: Policy
+metadata:
+  name: {{ $policy.resourceName }}
+  labels: {{ $state.organization.labels | toJson }}
+  annotations:
+    {{ setResourceNameAnnotation $policy.resourceName }}
+    {{- if $policy.externalName }}
+    crossplane.io/external-name: {{ $policy.externalName | toJson }}
+    {{- end }}
+spec:
+  managementPolicies: {{ toJson $policy.managementPolicies }}
+  forProvider:
+    name: {{ $policy.name | toJson }}
+    type: {{ $policy.type | toJson }}
+    content: {{ $policy.content | toJson }}
+    tags: {{ toJson $state.organization.tags }}
+    {{- /* policies[].forProvider: keys here overwrite the ones above */}}
+    {{- range $key, $value := $policy.forProvider }}
+    {{ $key }}: {{ toJson $value }}
+    {{- end }}
+  providerConfigRef:
+    name: {{ $state.organization.providerConfig.name }}
+    kind: {{ $state.organization.providerConfig.kind }}
+
+{{- range $attachment := $policy.attachments }}
+{{- if $attachment.render }}
+---
+apiVersion: organizations.aws.m.upbound.io/v1beta1
+kind: PolicyAttachment
+metadata:
+  name: {{ $attachment.resourceName }}
+  labels: {{ $state.organization.labels | toJson }}
+  annotations:
+    {{ setResourceNameAnnotation $attachment.resourceName }}
+    crossplane.io/external-name: {{ printf "%s:%s" $attachment.targetId $policy.id | toJson }}
+spec:
+  managementPolicies: {{ toJson $policy.managementPolicies }}
+  forProvider:
+    policyId: {{ $policy.id | toJson }}
+    targetId: {{ $attachment.targetId | toJson }}
+  providerConfigRef:
+    name: {{ $state.organization.providerConfig.name }}
+    kind: {{ $state.organization.providerConfig.kind }}
+{{- end }}
+
+{{- /* Usage: Delete PolicyAttachment before Policy (a policy in use cannot be deleted) */}}
+{{- if $attachment.protect }}
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ printf "delete-%s-before-%s" $attachment.resourceName $policy.resourceName }}
+  labels: {{ $state.organization.labels | toJson }}
+  annotations:
+    {{ setResourceNameAnnotation (printf "delete-%s-before-%s" $attachment.resourceName $policy.resourceName) }}
+spec:
+  replayDeletion: true
+  by:
+    apiVersion: organizations.aws.m.upbound.io/v1beta1
+    kind: PolicyAttachment
+    resourceRef:
+      name: {{ $attachment.resourceName }}
+  of:
+    apiVersion: organizations.aws.m.upbound.io/v1beta1
+    kind: Policy
+    resourceRef:
+      name: {{ $policy.resourceName }}
+{{- end }}
+
+{{- end }}{{/* range $attachment */}}
+
+{{- end }}{{/* range $policy */}}
+
+{{- end }}{{/* if $state.organization.policies.render */}}

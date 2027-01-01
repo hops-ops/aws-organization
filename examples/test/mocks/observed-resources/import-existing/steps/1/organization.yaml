@@ -2,6 +2,7 @@ apiVersion: organizations.aws.m.upbound.io/v1beta1
 kind: Organization
 metadata:
   name: my-org
+  namespace: default
   annotations:
     gotemplating.fn.crossplane.io/composition-resource-name: "organization"
     crossplane.io/composition-resource-name: "organization"
